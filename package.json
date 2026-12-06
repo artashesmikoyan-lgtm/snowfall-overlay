@@ -1,6 +1,6 @@
 {
   "name": "snowfall-overlay",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "Interactive Canvas snowfall with accumulation on HTML elements",
   "repository": {
     "type": "git",
@@ -14,18 +14,33 @@
     "snowfall",
     "canvas",
     "snow",
-    "animation"
+    "animation",
+    "winter",
+    "overlay",
+    "particles",
+    "santa",
+    "holiday",
+    "zero-dependency"
   ],
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
   "type": "module",
+  "main": "./index.js",
+  "module": "./index.js",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
   "exports": {
     ".": {
       "types": "./index.d.ts",
-      "import": "./index.js"
-    }
+      "import": "./index.js",
+      "default": "./index.js"
+    },
+    "./browser": "./browser.js",
+    "./package.json": "./package.json"
   },
   "types": "./index.d.ts",
   "unpkg": "./browser.js",
@@ -39,6 +54,7 @@
   "scripts": {
     "build": "node scripts/build.js",
     "prepack": "npm run build",
+    "prepublishOnly": "npm test",
     "test": "node --test"
   }
 }

@@ -5,37 +5,127 @@
 <title>Snowfall Overlay</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; background: #0e1824; color: #eef4fd; font: 16px system-ui; }
-  main { min-height: 100svh; padding: clamp(2rem, 8vw, 8rem); display: grid; align-content: center; gap: 2rem;
-    background: radial-gradient(ellipse at 75% 5%, #395673, transparent 60%), #0e1824; }
-  h1 { font: 400 clamp(3rem, 9vw, 8rem)/.95 Georgia; margin: 0; }
-  p { max-width: 45ch; line-height: 1.6; }
-  .surfaces { display: flex; gap: 1.5rem; align-items: start; margin-top: 2rem; }
-  .ledge { width: min(30vw, 18rem); height: 1rem; border-radius: 2px; background: #4d6985; }
-  .ledge + .ledge { margin-top: 3rem; }
-  .controls { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
-  label { display: flex; gap: .5rem; align-items: center; }
-  button { font: inherit; color: inherit; padding: .55rem .85rem; border: 1px solid #69839d; border-radius: .35rem; background: #23394e; cursor: pointer; }
+  body { margin: 0; background: #0e1824; color: #eef4fd; font: 16px/1.5 system-ui, sans-serif; }
+  nav#site-nav {
+    position: sticky; top: 0; z-index: 5;
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    padding: 0.9rem clamp(1.5rem, 6vw, 5rem);
+    background: rgba(14, 24, 36, 0.88); backdrop-filter: blur(8px);
+    border-bottom: 1px solid #2b4259;
+  }
+  nav#site-nav .links { display: flex; gap: 1rem; flex-wrap: wrap; }
+  nav#site-nav a { color: #cfe2f7; text-decoration: none; padding: 0.25rem 0.6rem; border-radius: 6px; }
+  nav#site-nav a:hover { background: #1e3347; }
+  main {
+    min-height: 110svh; padding: clamp(2rem, 7vw, 6rem);
+    display: grid; align-content: start; gap: 2rem;
+    background: radial-gradient(ellipse at 75% 5%, #395673, transparent 60%), #0e1824;
+  }
+  h1 { font: 400 clamp(2.8rem, 8vw, 6.5rem)/.95 Georgia, serif; margin: 0; }
+  p { max-width: 54ch; line-height: 1.6; margin: 0; color: #d6e4f2; }
+  .surfaces { display: flex; gap: 1.5rem; flex-wrap: wrap; align-items: start; margin-top: 1rem; }
+  .ledge { width: min(36vw, 18rem); height: 1rem; border-radius: 3px; background: #4d6985; }
+  .ledge + .ledge { margin-top: 2.25rem; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1.25rem; max-width: 58rem; }
+  .snow-card {
+    padding: 1.25rem; border-radius: 10px;
+    background: rgba(25, 41, 59, 0.8); border: 1px solid #35506b;
+  }
+  .snow-card h2 { margin: 0 0 0.5rem; font-size: 1.1rem; color: #f0f6ff; }
+  .controls { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; max-width: 60rem; }
+  label { display: flex; gap: 0.5rem; align-items: center; }
+  button, select {
+    font: inherit; color: inherit; padding: 0.5rem 0.85rem;
+    border: 1px solid #69839d; border-radius: 0.4rem; background: #23394e; cursor: pointer;
+  }
+  button:hover { background: #2d4964; }
+  button[data-active="true"] { border-color: #8cc2ff; background: #2e4d6c; }
+  .status { font: 13px/1.4 ui-monospace, monospace; color: #9fc0e0; }
+  footer {
+    padding: 2rem clamp(1.5rem, 6vw, 5rem);
+    background: #09111a; border-top: 1px solid #223548; color: #9cb4cc;
+  }
 </style>
+<nav id="site-nav">
+  <strong>Snowfall Overlay</strong>
+  <div class="links">
+    <a href="#weather">Weather</a>
+    <a href="#surfaces">Surfaces</a>
+    <a href="#crew">Festive Crew</a>
+  </div>
+</nav>
 <main>
   <h1>Snowfall<br>Overlay</h1>
-  <p>Let snow gather on the ledges, then sweep your pointer through it.</p>
-  <div class="surfaces" aria-hidden="true">
-    <div class="ledge" data-snowfall-surface></div>
-    <div class="ledge" data-snowfall-surface></div>
-  </div>
-  <div class="controls">
-    <label>Intensity <input type="range" min="0" max="100" value="80"></label>
+  <p>Click or tap anywhere for snow puffs, sweep through drifts, scroll for a breeze, or switch weather presets below.</p>
+  <div class="controls" id="weather">
+    <button type="button" data-preset="gentle">Gentle</button>
+    <button type="button" data-preset="normal">Normal</button>
+    <button type="button" data-preset="flurries" data-active="true">Flurries</button>
+    <button type="button" data-preset="blizzard">Blizzard</button>
+    <button type="button" id="gust">Trigger gust</button>
+    <button type="button" id="sleigh">Fly sleigh</button>
+    <button type="button" id="santa">Call Santa</button>
+    <button type="button" id="burst">Snow burst</button>
     <button type="button" id="clear">Clear snow</button>
     <button type="button" id="pause">Pause</button>
   </div>
+  <div class="status" id="status"></div>
+  <div class="surfaces" id="surfaces" aria-hidden="true">
+    <div class="ledge" data-snowfall-surface></div>
+    <div class="ledge" data-snowfall-surface></div>
+  </div>
+  <div class="cards" id="crew">
+    <article class="snow-card">
+      <h2>Wind &amp; Parallax</h2>
+      <p>Directional wind, dynamic gusts, crystal flakes, and three-layer depth parallax.</p>
+    </article>
+    <article class="snow-card">
+      <h2>Hanging Icicles</h2>
+      <p>Icicles gradually grow beneath snow-covered ledges and snap off when swept.</p>
+    </article>
+    <article class="snow-card">
+      <h2>Snowman &amp; Sleigh</h2>
+      <p>Deep drifts build a snowman while Santa patrols ledges and flies across the sky.</p>
+    </article>
+  </div>
 </main>
+<footer>Interactive Canvas 2D snowfall with zero dependencies.</footer>
 <script src="../browser.js"></script>
 <script>
-  const snow = SnowfallOverlay.createSnowfall({ target: document.querySelector('main'), intensity: .8 });
-  const intensity = document.querySelector('input');
-  intensity.addEventListener('input', () => snow.setIntensity(intensity.valueAsNumber / 100));
-  document.querySelector('#clear').addEventListener('click', snow.clear);
+  const statusEl = document.querySelector('#status');
+  const renderStatus = state => {
+    statusEl.textContent = `preset=${state.preset} intensity=${Math.round(state.intensity * 100)}% wind=${Math.round(state.wind * 100)}% shape=${state.flakeShape} icicles=${state.icicles ? 'on' : 'off'}`;
+  };
+  const snow = SnowfallOverlay.createSnowfall({
+    preset: 'flurries',
+    icicles: true,
+    sleigh: true,
+    snowman: true,
+    surfaces: '[data-snowfall-surface], .snow-card',
+    santa: {
+      surface: '#site-nav',
+      destinations: '.snow-card',
+      crew: { footer: 'footer' },
+      interval: 15,
+    },
+    settings: { theme: 'auto', position: 'bottom-right' },
+    storageKey: false,
+    onChange: renderStatus,
+  });
+  renderStatus(snow.getState());
+
+  const presetButtons = [...document.querySelectorAll('[data-preset]')];
+  for (const button of presetButtons) {
+    button.addEventListener('click', () => {
+      snow.setPreset(button.dataset.preset);
+      for (const item of presetButtons) item.dataset.active = String(item === button);
+    });
+  }
+  document.querySelector('#gust').addEventListener('click', () => snow.triggerGust(0.95, 3.5));
+  document.querySelector('#sleigh').addEventListener('click', () => snow.triggerSleigh());
+  document.querySelector('#santa').addEventListener('click', () => snow.triggerSanta());
+  document.querySelector('#burst').addEventListener('click', () => snow.burst(window.innerWidth / 2, window.innerHeight / 3, 36));
+  document.querySelector('#clear').addEventListener('click', () => snow.clear());
   const pause = document.querySelector('#pause');
   let paused = false;
   pause.addEventListener('click', () => {

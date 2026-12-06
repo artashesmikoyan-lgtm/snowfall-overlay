@@ -270,7 +270,260 @@
     assert(patrolTrace['#ab2435'].filter(p => p.y === 55 && p.x > 370).length >= 2,
       'navigation Santa patrols without waiting for snow');
     continuous.destroy();
-    output.textContent = 'PASS';
+
+    // 1. Wind direction, gusts, and presets
+    function measureWindStep(mode) {
+      seed = 41;
+      time = 1;
+      const fx = SnowfallOverlay.createSnowfall({
+        ...options, settings: false, accumulate: false,
+      });
+      const ctx = document.querySelector('canvas').getContext('2d');
+      const xs = [];
+      const origArc = ctx.arc.bind(ctx);
+      ctx.arc = (x, y, ...args) => {
+        xs.push(x);
+        origArc(x, y, ...args);
+      };
+      step(30);
+      fx.setIntensity(0);
+      if (mode === 'right') fx.setWind(1);
+      else if (mode === 'left') fx.setWind(-1);
+      else if (mode === 'gust') fx.triggerGust(1.2, 0.6);
+      xs.length = 0;
+      step(10);
+      fx.destroy();
+      return xs.reduce((total, x) => total + x, 0) / Math.max(1, xs.length);
+    }
+    const calmMean = measureWindStep('calm');
+    const rightMean = measureWindStep('right');
+    const leftMean = measureWindStep('left');
+    const gustMean = measureWindStep('gust');
+    assert(rightMean - calmMean > 10, 'positive wind blows flakes right');
+    assert(leftMean - calmMean < -10, 'negative wind blows flakes left');
+    assert(gustMean - calmMean > 4, 'triggerGust pushes flakes');
+
+    const presetFx = SnowfallOverlay.createSnowfall({ ...options, settings: false });
+    presetFx.setPreset('blizzard');
+    const blizzardState = presetFx.getState();
+    assert(blizzardState.preset === 'blizzard' && blizzardState.intensity === 1
+      && blizzardState.gusts === true && blizzardState.flakeShape === 'mixed', 'setPreset applies blizzard settings');
+    let threwPreset = false;
+    try { presetFx.setPreset('invalid-preset'); } catch (e) { threwPreset = e instanceof RangeError; }
+    assert(threwPreset, 'invalid preset throws RangeError');
+    presetFx.destroy();
+
+    // 2. Crystal shapes, parallax layers, and hanging icicles
+    const crystalFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, accumulate: false, flakeShape: 'crystal',
+    });
+    const crystalCtx = document.querySelector('canvas').getContext('2d');
+    let crystalStrokes = 0;
+    let crystalArcs = 0;
+    const origCrystalStroke = crystalCtx.stroke.bind(crystalCtx);
+    const origCrystalArc = crystalCtx.arc.bind(crystalCtx);
+    crystalCtx.stroke = () => { crystalStrokes++; origCrystalStroke(); };
+    crystalCtx.arc = (...args) => { crystalArcs++; origCrystalArc(...args); };
+    step(50);
+    assert(crystalStrokes > 0 && crystalArcs === 0, 'crystal flakeShape draws via strokes instead of arcs');
+    crystalFx.destroy();
+
+    const parallaxFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, accumulate: false, parallax: true,
+    });
+    const parallaxCtx = document.querySelector('canvas').getContext('2d');
+    const alphas = new Set();
+    const origFill = parallaxCtx.fill.bind(parallaxCtx);
+    parallaxCtx.fill = () => { alphas.add(Number(parallaxCtx.globalAlpha.toFixed(2))); origFill(); };
+    step(90);
+    assert(alphas.size >= 2, 'parallax draws multiple opacity depth layers');
+    parallaxFx.destroy();
+
+    const icicleFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, icicles: true, accumulation: 2, ground: false,
+    });
+    const icicleCtx = document.querySelector('canvas').getContext('2d');
+    const icicleAlpha = (x, y) => icicleCtx.getImageData(x * devicePixelRatio, y * devicePixelRatio, 1, 1).data[3];
+    step(900);
+    let hasIcicle = false;
+    for (let x = 55; x <= 285; x += 2) {
+      if (icicleAlpha(x, 103) > 0) { hasIcicle = true; break; }
+    }
+    assert(hasIcicle, 'icicles grow below snow-covered ledge');
+    icicleFx.clear();
+    let anyIcicleAfterClear = false;
+    for (let x = 55; x <= 285; x += 2) {
+      if (icicleAlpha(x, 103) > 0) { anyIcicleAfterClear = true; break; }
+    }
+    assert(!anyIcicleAfterClear, 'clear removes hanging icicles');
+    icicleFx.destroy();
+
+    // 3. Touch swipe scattering, click bursts, and scroll breeze
+    const interactFx = SnowfallOverlay.createSnowfall({
+      ...options, accumulation: 2, storageKey: false,
+    });
+    const interactCtx = document.querySelector('canvas').getContext('2d');
+    const interactAlpha = (x, y) => interactCtx.getImageData(x * devicePixelRatio, y * devicePixelRatio, 1, 1).data[3];
+    step(700);
+    assert(interactAlpha(150, 98) === 255, 'snow gathers before touch swipe');
+    for (let i = 0; i < 12; i++) {
+      const from = i % 2 ? 180 : 120;
+      const to = i % 2 ? 120 : 180;
+      document.dispatchEvent(new PointerEvent('pointermove', { clientX: from, clientY: 93, pointerType: 'touch' }));
+      document.dispatchEvent(new PointerEvent('pointermove', { clientX: to, clientY: 93, pointerType: 'touch' }));
+      step(1);
+    }
+    assert(interactAlpha(150, 98) < 255, 'touch swipe scatters accumulated snow');
+    interactFx.clear();
+    interactFx.setIntensity(0);
+    interactFx.burst(150, 150, 20);
+    assert(interactFx.getState().particleCount === 20, 'burst spawns requested particles');
+    const settingsHost = document.querySelector('[data-snowfall-settings]');
+    settingsHost.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 350, clientY: 250 }));
+    assert(interactFx.getState().particleCount === 20, 'pointerdown on settings does not burst');
+    main.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 160, clientY: 160 }));
+    assert(interactFx.getState().particleCount > 20, 'pointerdown on page spawns snow burst');
+    interactFx.destroy();
+
+    const scroller = document.createElement('div');
+    scroller.style.cssText = 'position:absolute;left:0;top:0;width:120px;height:120px;overflow:auto';
+    const scrollerInner = document.createElement('div');
+    scrollerInner.style.cssText = 'height:500px;width:100%';
+    scroller.append(scrollerInner);
+    main.append(scroller);
+    function measureScrollY(doScroll) {
+      seed = 37;
+      time = 1;
+      const fx = SnowfallOverlay.createSnowfall({ ...options, settings: false, accumulate: false });
+      const ctx = document.querySelector('canvas').getContext('2d');
+      const ys = [];
+      const origArc = ctx.arc.bind(ctx);
+      ctx.arc = (x, y, ...args) => { ys.push(y); origArc(x, y, ...args); };
+      step(40);
+      ys.length = 0;
+      step(1);
+      const y1 = ys.slice();
+      if (doScroll) {
+        scroller.scrollTop = 100;
+        scroller.dispatchEvent(new Event('scroll'));
+      }
+      ys.length = 0;
+      step(1);
+      const y2 = ys.slice();
+      fx.destroy();
+      let dy = 0;
+      const len = Math.min(y1.length, y2.length);
+      for (let i = 0; i < len; i++) dy += y2[i] - y1[i];
+      return dy / Math.max(1, len);
+    }
+    const calmScrollDy = measureScrollY(false);
+    scroller.scrollTop = 0;
+    const activeScrollDy = measureScrollY(true);
+    assert(activeScrollDy < calmScrollDy, 'scrolling down lifts falling snow via scrollBreeze');
+    scroller.remove();
+
+    // 4. update(), getState(), onChange, and settings customization
+    const changeEvents = [];
+    const customFx = SnowfallOverlay.createSnowfall({
+      ...options,
+      storageKey: false,
+      settings: { position: 'top-left', theme: 'light', label: 'Winter' },
+      onChange: state => changeEvents.push(state),
+    });
+    const customHost = document.querySelector('[data-snowfall-settings]');
+    assert(customHost.getAttribute('data-position') === 'top-left', 'settings position attribute applied');
+    assert(customHost.getAttribute('data-theme') === 'light', 'settings theme attribute applied');
+    assert(customHost.shadowRoot.querySelector('summary').textContent === 'Winter', 'settings label applied');
+    customFx.update({ wind: -0.5, icicles: true, flakeShape: 'crystal', color: '#cfe8ff' });
+    const updatedState = customFx.getState();
+    assert(updatedState.wind === -0.5 && updatedState.icicles === true
+      && updatedState.flakeShape === 'crystal' && updatedState.color === '#cfe8ff', 'update() applies patch');
+    assert(customHost.shadowRoot.querySelector('[name=wind]').value === '-50', 'update() syncs settings UI');
+    assert(changeEvents.length >= 1 && changeEvents.at(-1).wind === -0.5, 'onChange receives updated state');
+    customFx.setEnabled(false);
+    assert(customFx.getState().enabled === false && document.querySelector('canvas').hidden, 'setEnabled toggles snowfall');
+    customFx.destroy();
+
+    // 5. Sleigh flyby, snowman builder, and triggerSanta
+    const sleighFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, sleigh: true, intensity: 0,
+    });
+    const sleighCtx = document.querySelector('canvas').getContext('2d');
+    let sleighRunnerStrokes = 0;
+    const origSleighStroke = sleighCtx.stroke.bind(sleighCtx);
+    sleighCtx.stroke = () => {
+      if (sleighCtx.strokeStyle === '#e6b84c') sleighRunnerStrokes++;
+      origSleighStroke();
+    };
+    sleighFx.triggerSleigh();
+    step(60);
+    assert(sleighRunnerStrokes > 0, 'triggerSleigh draws the flying sleigh and runners');
+    sleighFx.destroy();
+
+    const snowmanFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, snowman: true, accumulate: false, ground: true, melt: false, accumulation: 2, intensity: 1,
+    });
+    const snowmanCtx = document.querySelector('canvas').getContext('2d');
+    let carrotFrames = 0;
+    const origSnowmanFill = snowmanCtx.fill.bind(snowmanCtx);
+    snowmanCtx.fill = () => {
+      if (snowmanCtx.fillStyle === '#f07c2e') carrotFrames++;
+      origSnowmanFill();
+    };
+    step(1200);
+    assert(carrotFrames > 0, 'snowman builds on deep snow drift');
+    snowmanFx.clear();
+    carrotFrames = 0;
+    step(5);
+    assert(carrotFrames === 0, 'clear removes built snowman');
+    snowmanFx.destroy();
+
+    const dryTriggerFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, intensity: 0, melt: false, storageKey: false,
+      santa: { surface: '#santa-rail', interval: 60 },
+    });
+    const dryTriggerCtx = document.querySelector('canvas').getContext('2d');
+    let triggeredSantaPoses = 0;
+    const origTriggerTranslate = dryTriggerCtx.translate.bind(dryTriggerCtx);
+    dryTriggerCtx.translate = (x, y) => {
+      triggeredSantaPoses++;
+      origTriggerTranslate(x, y);
+    };
+    step(10);
+    assert(triggeredSantaPoses === 0, 'occasional Santa waits when rail is dry');
+    dryTriggerFx.triggerSanta();
+    step(30);
+    assert(triggeredSantaPoses > 0, 'triggerSanta launches Santa immediately even on a dry rail');
+    dryTriggerFx.destroy();
+
+    // 6. One-line script data-snowfall-auto initialization
+    localStorage.removeItem('snowfall-overlay:preferences');
+    const autoScript = document.createElement('script');
+    autoScript.src = '../browser.js';
+    autoScript.setAttribute('data-snowfall-auto', '');
+    autoScript.setAttribute('data-preset', 'gentle');
+    autoScript.setAttribute('data-icicles', '');
+    autoScript.setAttribute('data-theme', 'light');
+    autoScript.onload = () => {
+      try {
+        const autoInstance = SnowfallOverlay.instance;
+        assert(autoInstance && typeof autoInstance.getState === 'function', 'data-snowfall-auto creates SnowfallOverlay.instance');
+        const autoState = autoInstance.getState();
+        assert(autoState.preset === 'gentle' && autoState.icicles === true, 'data-snowfall-auto applies preset and flags');
+        const autoHost = document.querySelector('[data-snowfall-settings]');
+        assert(autoHost && autoHost.getAttribute('data-theme') === 'light', 'data-snowfall-auto applies theme attribute');
+        autoInstance.destroy();
+        autoScript.remove();
+        localStorage.removeItem('snowfall-overlay:preferences');
+        output.textContent = 'PASS';
+      } catch (err) {
+        output.textContent = 'FAIL: ' + err.message;
+      }
+    };
+    autoScript.onerror = () => {
+      output.textContent = 'FAIL: failed to load browser.js for auto-init test';
+    };
+    document.body.append(autoScript);
   } catch (error) {
     output.textContent = 'FAIL: ' + error.message;
   }
