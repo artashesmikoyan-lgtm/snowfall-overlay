@@ -26,6 +26,7 @@ export interface SnowfallSettingsOptions {
 export interface SnowfallState {
   running: boolean;
   enabled: boolean;
+  snowflakes: boolean;
   intensity: number;
   opacity: number;
   accumulation: number;
@@ -38,6 +39,8 @@ export interface SnowfallState {
   flakeShape: FlakeShape;
   parallax: boolean;
   icicles: boolean;
+  freeze: boolean | string;
+  gifts: boolean;
   sleigh: boolean;
   snowman: boolean;
   santaEnabled: boolean;
@@ -50,6 +53,7 @@ export interface SnowfallState {
 
 export interface SnowfallUpdateOptions {
   enabled?: boolean;
+  snowflakes?: boolean;
   intensity?: number;
   opacity?: number;
   accumulation?: number;
@@ -62,6 +66,8 @@ export interface SnowfallUpdateOptions {
   flakeShape?: FlakeShape;
   parallax?: boolean;
   icicles?: boolean;
+  freeze?: boolean | string;
+  gifts?: boolean;
   sleigh?: boolean;
   snowman?: boolean;
   santaEnabled?: boolean;
@@ -78,6 +84,8 @@ export interface SnowfallOptions {
   surfaces?: string | Iterable<Element>;
   /** Apply a built-in weather preset as baseline defaults. */
   preset?: WeatherPreset;
+  /** Render falling & accumulating snowflakes. Set false for Santa-only mode. Defaults to true. */
+  snowflakes?: boolean;
   /** Number from 0 to 1. Defaults to 0.55. */
   intensity?: number;
   color?: string;
@@ -100,6 +108,10 @@ export interface SnowfallOptions {
   parallax?: boolean;
   /** Grow hanging icicles beneath snow-covered ledges. Defaults to false. */
   icicles?: boolean;
+  /** Freeze surfaces with frost borders and ice corners (true, CSS selector, or [data-snowfall-freeze]). Defaults to false. */
+  freeze?: boolean | string;
+  /** Drop parachuting festive gifts from the flying sleigh or interactive Santas. Defaults to false. */
+  gifts?: boolean;
   /** React to page and container scrolling with a gentle breeze. Defaults to true. */
   scrollBreeze?: boolean;
   /** Spawn a snow puff on pointer clicks and taps. Defaults to true. */
@@ -134,6 +146,8 @@ export interface SnowfallOptions {
     sleigh?: boolean | { interval?: number };
     /** Also enable the snowman builder from the Santa config. */
     snowman?: boolean;
+    /** Also enable parachuting gift drops from the Santa config. */
+    gifts?: boolean;
   };
 }
 
@@ -149,6 +163,7 @@ export interface Snowfall {
   update(options: SnowfallUpdateOptions): void;
   getState(): SnowfallState;
   burst(x?: number, y?: number, count?: number): void;
+  dropGift(x?: number, y?: number): void;
   triggerGust(strength?: number, duration?: number): void;
   triggerSanta(): void;
   triggerSleigh(): void;

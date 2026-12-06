@@ -23,6 +23,8 @@ const VALID_SHAPES = new Set(['circle', 'crystal', 'mixed']);
 const VALID_POSITIONS = new Set(['bottom-right', 'bottom-left', 'top-right', 'top-left']);
 const VALID_THEMES = new Set(['dark', 'light', 'auto']);
 const LAYER_ALPHAS = [0.42, 0.78, 0.94];
+const GIFT_COLORS = ['#e74c3c', '#2ecc71', '#3b82f6', '#9b59b6'];
+const GIFT_RIBBONS = ['#f7c948', '#ffffff'];
 
 function createSnowfall(options = {}) {
   const { preset } = options;
@@ -50,6 +52,9 @@ function createSnowfall(options = {}) {
     flakeShape: initialShape = presetValues?.flakeShape ?? 'circle',
     parallax: initialParallax = presetValues?.parallax ?? false,
     icicles: initialIcicles = false,
+    freeze: initialFreeze = false,
+    snowflakes: initialSnowflakes = true,
+    gifts: initialGifts = false,
     scrollBreeze = true,
     bursts = true,
     sleigh: sleighOption = false,
@@ -81,8 +86,8 @@ function createSnowfall(options = {}) {
     return {
       start: noop, stop: noop, clear: noop, refresh: noop, setIntensity: noop,
       setEnabled: noop, setWind: noop, setPreset: noop, update: noop,
-      getState: () => ({}), burst: noop, triggerGust: noop, triggerSanta: noop,
-      triggerSleigh: noop, destroy: noop,
+      getState: () => ({}), burst: noop, dropGift: noop, triggerGust: noop,
+      triggerSanta: noop, triggerSleigh: noop, destroy: noop,
     };
   }
 
@@ -91,10 +96,14 @@ function createSnowfall(options = {}) {
   const listeners = new view.AbortController();
   const eventOptions = { signal: listeners.signal };
   const particles = [];
+  const giftDrops = [];
+  const tractorSmoke = [];
+  const santaSparkles = [];
   const beds = new Map();
   const floor = {};
   let frame = 0;
   let previous = 0;
+  let animTime = 0;
   let spawnCredit = 0;
   let dirty = true;
   let running = false;
@@ -122,6 +131,9 @@ function createSnowfall(options = {}) {
   let activeShape = initialShape;
   let activeParallax = Boolean(initialParallax);
   let activeIcicles = Boolean(initialIcicles);
+  let activeFreeze = typeof initialFreeze === 'string' ? initialFreeze : Boolean(initialFreeze);
+  let activeSnowflakes = Boolean(initialSnowflakes);
+  let activeGifts = Boolean(initialGifts || santa?.gifts);
 
   let gustCurrent = 0;
   let gustTarget = 0;
@@ -150,6 +162,7 @@ function createSnowfall(options = {}) {
 
   preferences = {
     enabled: activeEnabled,
+    snowflakes: activeSnowflakes,
     intensity: density,
     opacity: activeOpacity,
     accumulate: activeAccumulate,
@@ -164,6 +177,8 @@ function createSnowfall(options = {}) {
     flakeShape: activeShape,
     parallax: activeParallax,
     icicles: activeIcicles,
+    freeze: Boolean(activeFreeze),
+    gifts: activeGifts,
     sleigh: Boolean(sleighConfig),
     snowman: Boolean(snowmanOption || santa?.snowman),
     preset: preset ?? 'custom',
@@ -187,6 +202,7 @@ function createSnowfall(options = {}) {
   }
   let santaReadyIn = santaInterval;
   let santaForce = false;
+  let santaExcited = 0;
   let santaRun;
   let santaPose;
   const pagePatrols = [{}, {}];
@@ -201,6 +217,7 @@ function createSnowfall(options = {}) {
   let tractorRun;
   let tractorWait = 4;
   let tractorWaves = true;
+  let tractorSmokeCd = 0;
   let footerElement;
   let footerEdge = Infinity;
 
@@ -208,9 +225,13 @@ function createSnowfall(options = {}) {
   let sleighWait = 4;
   let sleighDir = 1;
   let sleighPose;
+  let sleighGiftCd = 0;
   let snowmanState;
   let snowmanWait = 2;
   let snowmanPose;
+  const snowmanParts = [];
+  let builderRun;
+  let builderPose;
 
   let storage;
   if (settingsEnabled && storageKey) try {
@@ -280,6 +301,14 @@ function createSnowfall(options = {}) {
     context.setTransform(scale, 0, 0, scale, 0, 0);
 
     const elements = new Set(explicitSurfaces ?? (target ?? doc).querySelectorAll(surfaces));
+    for (const element of (target ?? doc).querySelectorAll('[data-snowfall-freeze]')) {
+      elements.add(element);
+    }
+    if (typeof activeFreeze === 'string') {
+      for (const element of (target ?? doc).querySelectorAll(activeFreeze)) {
+        elements.add(element);
+      }
+    }
     const rail = santaSurface ? scene.querySelector(santaSurface) : null;
     if (rail) {
       elements.add(rail);
@@ -298,29 +327,40 @@ function createSnowfall(options = {}) {
     for (const key of beds.keys()) if (key !== floor && !elements.has(key)) beds.delete(key);
 
     activeBeds = [];
-    for (const element of activeAccumulate && activeAccumulation > 0 ? elements : []) {
+    const needElementBeds = (activeAccumulate && activeAccumulation > 0)
+      || (!activeSnowflakes && Boolean(santaSurface))
+      || Boolean(activeFreeze);
+    for (const element of elements) {
       if (!element.isConnected || (target && !target.contains(element))) continue;
+      const markedFreeze = element.hasAttribute('data-snowfall-freeze')
+        || (typeof activeFreeze === 'string' && element.matches(activeFreeze));
+      if (!needElementBeds && !markedFreeze) continue;
       const box = element.getBoundingClientRect();
       const x = box.left - left;
       const y = box.top - top;
       if (box.width === 0 || box.height === 0 || x >= width || x + box.width <= 0 || y < 0 || y > height) continue;
       if (view.getComputedStyle(element).visibility !== 'visible') continue;
-      placeBed(element, x, y, box.width, 14);
+      const canFreeze = activeFreeze === true || markedFreeze;
+      placeBed(element, x, y, box.width, 14, box.height, canFreeze);
     }
-    if (activeGround && activeAccumulation > 0 && width > 0 && height > 0) placeBed(floor, 0, height, width, 28);
+    if (((activeGround && activeAccumulation > 0) || (!activeSnowflakes && santaFooter)) && width > 0 && height > 0) {
+      placeBed(floor, 0, height, width, 28, 0, false);
+    }
     santaRoof = beds.get(rail);
     activeBeds.sort((a, b) => a.y - b.y);
   }
 
-  function placeBed(key, x, y, span, limit) {
+  function placeBed(key, x, y, span, limit, bedHeight = 0, canFreeze = false) {
     const count = Math.max(1, Math.min(2048, Math.ceil(span / COLUMN)));
-    const bed = beds.get(key) ?? { next: 0 };
+    const bed = beds.get(key) ?? { next: 0, frost: 0 };
     if (bed.depth?.length !== count) {
       const old = bed.depth;
       bed.depth = Float32Array.from({ length: count }, (_, index) =>
         old?.[Math.min(old.length - 1, Math.floor(index * old.length / count))] ?? 0);
     }
     bed.isGround = key === floor;
+    bed.height = bedHeight;
+    bed.canFreeze = canFreeze;
     if (!bed.isGround) {
       const icicleCount = Math.max(1, Math.floor(span / 18));
       if (bed.icicles?.length !== icicleCount) {
@@ -361,26 +401,90 @@ function createSnowfall(options = {}) {
     }
   }
 
-  function popSnowman(direction = 0) {
+  function emitSparkles(x, y, count = 8, festive = true) {
+    for (let index = 0; index < count && santaSparkles.length < 120; index++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 28 + Math.random() * 85;
+      santaSparkles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 35,
+        size: 1.5 + Math.random() * 2.2,
+        alpha: 1,
+        color: festive && index % 2 === 0 ? '#ffe27a' : '#fff',
+      });
+    }
+  }
+
+  function spawnGift(x, y = -12) {
+    if (destroyed || !width || !height || giftDrops.length >= 16) return;
+    const seed = giftDrops.length + Math.floor(animTime * 10);
+    giftDrops.push({
+      x: clamp(x ?? (40 + Math.random() * Math.max(20, width - 80)), 20, Math.max(20, width - 20)),
+      y,
+      vy: 38 + Math.random() * 14,
+      sway: Math.random() * Math.PI * 2,
+      color: GIFT_COLORS[seed % GIFT_COLORS.length],
+      ribbon: GIFT_RIBBONS[seed % GIFT_RIBBONS.length],
+    });
+  }
+
+  function popSnowman(direction = 0, { rammed = false } = {}) {
     if (!snowmanState) return;
-    const { bed, column } = snowmanState;
+    const { bed, column, progress } = snowmanState;
     const x = bed.x + (column + 0.5) * bed.step;
-    const y = bed.y - 14;
-    for (let index = 0; index < 18 && particles.length < MAX_PARTICLES; index++) {
+    const y = bed.y;
+    const dir = direction || (Math.random() < 0.5 ? -1 : 1);
+    const boost = rammed ? 1.35 : 0.85;
+    const addPart = (kind, r, offsetY, vxScale, vyBase) => {
+      if (snowmanParts.length >= 30) return;
+      const vx = dir * (vxScale + Math.random() * 55) * boost;
+      const vy = -(vyBase + Math.random() * 55) * boost;
+      const life = 5.5 + Math.random() * 1.5;
+      snowmanParts.push({
+        kind,
+        x,
+        y: y + offsetY,
+        vx,
+        vy,
+        r,
+        rot: 0,
+        omega: kind === 'hat' || kind === 'scarf' ? dir * (6 + Math.random() * 5) : vx / Math.max(4, r),
+        floorY: y,
+        life,
+        maxLife: life,
+        color: flakeColor,
+      });
+    };
+    if (progress > 0.08) addPart('base', 10, -9, 115, 85);
+    if (progress > 0.32) addPart('mid', 7.5, -23, 150, 145);
+    if (progress > 0.66) {
+      addPart('head', 5.5, -34, 105, 195);
+      addPart('hat', 5, -42, 65, 220);
+      addPart('scarf', 4, -30, 80, 160);
+    }
+    for (let index = 0; index < 20 && particles.length < MAX_PARTICLES; index++) {
       const angle = -Math.PI * Math.random();
       const speed = 35 + Math.random() * 95;
       particles.push({
         x: x + (Math.random() - 0.5) * 16,
-        y: y + (Math.random() - 0.5) * 18,
-        vx: Math.cos(angle) * speed + direction * 60,
+        y: (y - 14) + (Math.random() - 0.5) * 18,
+        vx: Math.cos(angle) * speed + dir * 60,
         vy: Math.sin(angle) * speed - 20,
         radius: 0.9 + Math.random() * 1.6,
         powder: true,
       });
     }
+    if (builderRun && ['walk_in', 'build', 'admire'].includes(builderRun.phase)) {
+      builderRun.phase = 'shock';
+      builderRun.timer = 0;
+      builderRun.facing = dir < 0 ? -1 : 1;
+      builderRun.x = clamp(builderRun.x - 10, 14, width - 14);
+    }
     snowmanState = undefined;
     snowmanPose = undefined;
-    snowmanWait = 6;
+    snowmanWait = rammed ? 9 : 6;
   }
 
   function burstAt(cx, cy, count = 16) {
@@ -408,11 +512,23 @@ function createSnowfall(options = {}) {
         bed.depth[column] = Math.max(0, depth - 3);
         disturbed = true;
       }
-      if (disturbed) snapIcicles(bed, first, last);
+      if (disturbed) {
+        snapIcicles(bed, first, last);
+        bed.frost = Math.max(0, bed.frost - 0.35);
+      }
     }
     if (snowmanPose && Math.hypot(cx - snowmanPose.x, cy - (snowmanPose.y - 16)) < 32) {
       popSnowman(0);
     }
+  }
+
+  function hitSantaAt(cx, cy, radius = 28) {
+    const poses = [];
+    if (santaPose) poses.push(santaPose);
+    for (const pose of patrolPoses) poses.push(pose);
+    if (tractorPose) poses.push({ x: tractorPose.x + 8, y: tractorPose.y - 12 });
+    if (builderPose) poses.push(builderPose);
+    return poses.find(pose => Math.hypot(cx - pose.x, cy - (pose.y - 14)) <= radius);
   }
 
   function movePointer(event) {
@@ -420,6 +536,9 @@ function createSnowfall(options = {}) {
     const next = { x: event.clientX, y: event.clientY, time: event.timeStamp };
     if (pointer && next.time - pointer.time < 100) sweep = { from: sweep?.from ?? pointer, to: next };
     pointer = next;
+    if (santaExcited <= 0 && hitSantaAt(next.x - left, next.y - top, 26)) {
+      santaExcited = 0.7;
+    }
   }
 
   function forgetPointer() {
@@ -457,12 +576,17 @@ function createSnowfall(options = {}) {
             vy: -40 - Math.random() * 95, radius: 0.75 + Math.random(), powder: true,
           });
         }
-        if (disturbed) snapIcicles(bed, first, last);
+        if (disturbed) {
+          snapIcicles(bed, first, last);
+          bed.frost = Math.max(0, bed.frost - 0.3);
+        }
       }
     }
   }
 
   function advance(dt, now) {
+    animTime += dt;
+    if (santaExcited > 0) santaExcited = Math.max(0, santaExcited - dt);
     brush();
 
     let manualForce = 0;
@@ -496,48 +620,52 @@ function createSnowfall(options = {}) {
 
     const pointerX = pointer ? pointer.x - left : Infinity;
     const pointerY = pointer ? pointer.y - top : Infinity;
-    spawnCredit = Math.min(12, spawnCredit + dt * density * Math.min(180, 25 + width * height / 9000));
-    while (spawnCredit >= 1 && particles.length < MAX_PARTICLES) {
-      spawnCredit--;
-      const depth = activeParallax
-        ? (Math.random() < 0.35 ? 0.55 : Math.random() < 0.62 ? 0.95 : 1.4)
-        : 1;
-      const upwindSpawn = Math.abs(effectiveWind) > 0.25 && Math.random() < Math.min(0.45, Math.abs(effectiveWind) * 0.35);
-      const spawnX = upwindSpawn ? (effectiveWind > 0 ? -4 : width + 4) : Math.random() * width;
-      const spawnY = upwindSpawn ? Math.random() * height * 0.85 : -5;
-      const radius = (0.7 + Math.random() * 1.8) * (activeParallax ? 0.55 + depth * 0.45 : 1);
-      const vy = (28 + Math.random() * 58) * (activeParallax ? 0.5 + depth * 0.5 : 1);
-      const crystal = activeShape === 'crystal' || (activeShape === 'mixed' && radius >= 1.55);
-      const layer = activeParallax ? (depth < 0.7 ? 0 : depth < 1.15 ? 1 : 2) : 1;
-      const particle = {
-        x: spawnX, y: spawnY, vx: 5 + Math.random() * 12, vy, radius, depth, layer,
-      };
-      if (crystal) {
-        particle.crystal = true;
-        particle.angle = Math.random() * Math.PI;
-        particle.spin = (Math.random() - 0.5) * 1.8;
+    if (activeSnowflakes) {
+      spawnCredit = Math.min(12, spawnCredit + dt * density * Math.min(180, 25 + width * height / 9000));
+      while (spawnCredit >= 1 && particles.length < MAX_PARTICLES) {
+        spawnCredit--;
+        const depth = activeParallax
+          ? (Math.random() < 0.35 ? 0.55 : Math.random() < 0.62 ? 0.95 : 1.4)
+          : 1;
+        const upwindSpawn = Math.abs(effectiveWind) > 0.25 && Math.random() < Math.min(0.45, Math.abs(effectiveWind) * 0.35);
+        const spawnX = upwindSpawn ? (effectiveWind > 0 ? -4 : width + 4) : Math.random() * width;
+        const spawnY = upwindSpawn ? Math.random() * height * 0.85 : -5;
+        const radius = (0.7 + Math.random() * 1.8) * (activeParallax ? 0.55 + depth * 0.45 : 1);
+        const vy = (28 + Math.random() * 58) * (activeParallax ? 0.5 + depth * 0.5 : 1);
+        const crystal = activeShape === 'crystal' || (activeShape === 'mixed' && radius >= 1.55);
+        const layer = activeParallax ? (depth < 0.7 ? 0 : depth < 1.15 ? 1 : 2) : 1;
+        const particle = {
+          x: spawnX, y: spawnY, vx: 5 + Math.random() * 12, vy, radius, depth, layer,
+        };
+        if (crystal) {
+          particle.crystal = true;
+          particle.angle = Math.random() * Math.PI;
+          particle.spin = (Math.random() - 0.5) * 1.8;
+        }
+        if (activeParallax && layer === 0 && Math.random() < 0.7) {
+          particle.background = true;
+        }
+        particles.push(particle);
       }
-      if (activeParallax && layer === 0 && Math.random() < 0.7) {
-        particle.background = true;
-      }
-      particles.push(particle);
-    }
 
-    if (Math.abs(effectiveWind) > 0.75 && activeBeds.length && particles.length < MAX_PARTICLES && Math.random() < dt * 18) {
-      const bed = activeBeds[Math.floor(Math.random() * activeBeds.length)];
-      const column = Math.floor(Math.random() * bed.depth.length);
-      if (bed.depth[column] > 4) {
-        bed.depth[column] -= 0.6;
-        particles.push({
-          x: bed.x + (column + 0.5) * bed.step,
-          y: bed.y - bed.depth[column] - 2,
-          vx: Math.sign(effectiveWind) * (50 + Math.random() * 90),
-          vy: -18 - Math.random() * 35,
-          radius: 0.75 + Math.random() * 0.9,
-          powder: true,
-          sourceBed: bed,
-        });
+      if (Math.abs(effectiveWind) > 0.75 && activeBeds.length && particles.length < MAX_PARTICLES && Math.random() < dt * 18) {
+        const bed = activeBeds[Math.floor(Math.random() * activeBeds.length)];
+        const column = Math.floor(Math.random() * bed.depth.length);
+        if (bed.depth[column] > 4) {
+          bed.depth[column] -= 0.6;
+          particles.push({
+            x: bed.x + (column + 0.5) * bed.step,
+            y: bed.y - bed.depth[column] - 2,
+            vx: Math.sign(effectiveWind) * (50 + Math.random() * 90),
+            vy: -18 - Math.random() * 35,
+            radius: 0.75 + Math.random() * 0.9,
+            powder: true,
+            sourceBed: bed,
+          });
+        }
       }
+    } else {
+      spawnCredit = 0;
     }
 
     for (let index = particles.length - 1; index >= 0; index--) {
@@ -558,18 +686,21 @@ function createSnowfall(options = {}) {
       particle.y += (particle.vy + breezeY + Math.sign(dy) * deflection * 0.16) * dt;
 
       let landed = false;
-      for (const bed of activeBeds) {
-        // Let some flakes drift in front of the rail and settle on its buttons.
-        if (bed === particle.sourceBed || (bed === santaRoof && particle.radius < 1.35)) continue;
-        if (particle.background && !bed.isGround) continue;
-        const column = Math.floor((particle.x - bed.x) / bed.step);
-        if (column < 0 || column >= bed.depth.length) continue;
-        const surface = bed.y - bed.depth[column];
-        if (oldY <= surface && particle.y >= surface) {
-          bed.depth[column] = Math.min(bed.limit * activeAccumulation,
-            bed.depth[column] + particle.radius * 0.9 * activeAccumulation);
-          landed = true;
-          break;
+      if (activeSnowflakes && activeAccumulation > 0 && (activeAccumulate || activeGround)) {
+        for (const bed of activeBeds) {
+          if (bed.isGround ? !activeGround : !activeAccumulate) continue;
+          // Let some flakes drift in front of the rail and settle on its buttons.
+          if (bed === particle.sourceBed || (bed === santaRoof && particle.radius < 1.35)) continue;
+          if (particle.background && !bed.isGround) continue;
+          const column = Math.floor((particle.x - bed.x) / bed.step);
+          if (column < 0 || column >= bed.depth.length) continue;
+          const surface = bed.y - bed.depth[column];
+          if (oldY <= surface && particle.y >= surface) {
+            bed.depth[column] = Math.min(bed.limit * activeAccumulation,
+              bed.depth[column] + particle.radius * 0.9 * activeAccumulation);
+            landed = true;
+            break;
+          }
         }
       }
       if (landed || particle.y > height + 12 || particle.x < -60 || particle.x > width + 60) {
@@ -578,20 +709,72 @@ function createSnowfall(options = {}) {
       }
     }
 
+    for (let index = tractorSmoke.length - 1; index >= 0; index--) {
+      const puff = tractorSmoke[index];
+      puff.x += (8 + effectiveWind * 18) * dt;
+      puff.y -= 18 * dt;
+      puff.r += 5 * dt;
+      puff.alpha -= 0.7 * dt;
+      if (puff.alpha <= 0.02) {
+        tractorSmoke[index] = tractorSmoke.at(-1);
+        tractorSmoke.pop();
+      }
+    }
+
+    for (let index = santaSparkles.length - 1; index >= 0; index--) {
+      const spark = santaSparkles[index];
+      spark.vy += 120 * dt;
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.alpha -= 1.35 * dt;
+      if (spark.alpha <= 0.02) {
+        santaSparkles[index] = santaSparkles.at(-1);
+        santaSparkles.pop();
+      }
+    }
+
+    for (let index = giftDrops.length - 1; index >= 0; index--) {
+      const gift = giftDrops[index];
+      const oldY = gift.y;
+      gift.x += (Math.sin(animTime * 3 + gift.sway) * 24 + effectiveWind * 45) * dt;
+      gift.y += gift.vy * dt;
+      let hitY = gift.y >= height - 6 ? height - 6 : Infinity;
+      for (const bed of activeBeds) {
+        if (bed.isGround) continue;
+        if (gift.x >= bed.x && gift.x <= bed.x + bed.span && oldY <= bed.y && gift.y >= bed.y) {
+          hitY = bed.y;
+          break;
+        }
+      }
+      if (hitY < Infinity) {
+        emitSparkles(gift.x, hitY - 4, 8, true);
+        giftDrops[index] = giftDrops.at(-1);
+        giftDrops.pop();
+      } else if (gift.x < -40 || gift.x > width + 40) {
+        giftDrops[index] = giftDrops.at(-1);
+        giftDrops.pop();
+      }
+    }
+
     for (const bed of activeBeds) {
       const depths = bed.depth;
-      for (let index = bed.next; index < depths.length - 1; index += 2) {
-        const delta = depths[index] - depths[index + 1];
-        const shift = Math.sign(delta) * Math.max(0, Math.abs(delta) - 0.7) * Math.min(0.48, dt * 12);
-        depths[index] -= shift;
-        depths[index + 1] += shift;
+      if (!activeSnowflakes || activeAccumulation === 0) {
+        depths.fill(0);
+      } else {
+        for (let index = bed.next; index < depths.length - 1; index += 2) {
+          const delta = depths[index] - depths[index + 1];
+          const shift = Math.sign(delta) * Math.max(0, Math.abs(delta) - 0.7) * Math.min(0.48, dt * 12);
+          depths[index] -= shift;
+          depths[index + 1] += shift;
+        }
+        bed.next = 1 - bed.next;
+        if (activeMelt) for (let index = 0; index < depths.length; index++) {
+          depths[index] = Math.max(0, depths[index] - dt * 0.12);
+        }
       }
-      bed.next = 1 - bed.next;
-      if (activeMelt) for (let index = 0; index < depths.length; index++) {
-        depths[index] = Math.max(0, depths[index] - dt * 0.12);
-      }
+
       if (bed.icicles && !bed.isGround) {
-        if (activeIcicles && activeAccumulation > 0) {
+        if (activeSnowflakes && activeIcicles && activeAccumulation > 0) {
           const icicles = bed.icicles;
           for (let index = 0; index < icicles.length; index++) {
             const cStart = Math.floor(index * depths.length / icicles.length);
@@ -611,14 +794,107 @@ function createSnowfall(options = {}) {
           bed.icicles.fill(0);
         }
       }
+
+      if (bed.canFreeze && !bed.isGround) {
+        let sum = 0;
+        for (let index = 0; index < depths.length; index++) sum += depths[index];
+        const avgDepth = sum / depths.length;
+        if (!activeSnowflakes || avgDepth >= 1.2) {
+          bed.frost = Math.min(1, bed.frost + dt * (activeSnowflakes ? 0.14 + avgDepth * 0.04 : 0.22));
+        } else if (activeMelt && avgDepth < 0.6) {
+          bed.frost = Math.max(0, bed.frost - dt * 0.08);
+        }
+      } else {
+        bed.frost = 0;
+      }
+    }
+  }
+
+  function advanceSnowmanParts(dt) {
+    for (let index = snowmanParts.length - 1; index >= 0; index--) {
+      const part = snowmanParts[index];
+      part.life -= dt;
+      if (part.life <= 0) {
+        snowmanParts[index] = snowmanParts.at(-1);
+        snowmanParts.pop();
+        continue;
+      }
+      const light = part.kind === 'hat' || part.kind === 'scarf';
+      part.vy += (light ? 360 : 560) * dt;
+      part.x += part.vx * dt;
+      part.y += part.vy * dt;
+      const groundY = part.floorY - part.r;
+      if (part.y >= groundY) {
+        part.y = groundY;
+        if (Math.abs(part.vy) > 38) {
+          part.vy = -part.vy * (light ? 0.28 : 0.46);
+          part.vx *= 0.84;
+          for (let i = 0; i < 2 && particles.length < MAX_PARTICLES; i++) {
+            particles.push({
+              x: part.x + (Math.random() - 0.5) * part.r,
+              y: part.floorY - 2,
+              vx: -part.vx * 0.2 + (Math.random() - 0.5) * 40,
+              vy: -20 - Math.random() * 35,
+              radius: 0.8 + Math.random() * 1.2,
+              powder: true,
+            });
+          }
+        } else {
+          part.vy = 0;
+          part.vx *= Math.exp(-0.55 * dt);
+          part.rot += (part.vx * dt) / Math.max(4, part.r);
+        }
+      } else {
+        part.rot += part.omega * dt;
+      }
+      if (part.x < part.r) {
+        part.x = part.r;
+        part.vx = Math.abs(part.vx) * 0.55;
+      } else if (part.x > width - part.r) {
+        part.x = width - part.r;
+        part.vx = -Math.abs(part.vx) * 0.55;
+      }
     }
   }
 
   function advanceSnowman(dt) {
     snowmanPose = undefined;
-    if (!preferences.snowman || activeAccumulation === 0 || (!activeGround && !activeAccumulate)) {
+    builderPose = undefined;
+    if (!preferences.snowman || !activeSnowflakes || activeAccumulation === 0 || (!activeGround && !activeAccumulate)) {
       snowmanState = undefined;
+      builderRun = undefined;
       return;
+    }
+    if (!snowmanState && builderRun) {
+      builderRun.timer += dt;
+      if (builderRun.phase === 'shock') {
+        builderPose = {
+          x: builderRun.x, y: builderRun.y, facing: builderRun.facing, opacity: 1,
+          tool: 'shock', wave: builderRun.timer, tint: '#1f7a56', phase: animTime,
+          moving: false, excited: true,
+        };
+        if (builderRun.timer >= 2.2) {
+          builderRun.phase = 'walk_out';
+          builderRun.facing = -1;
+          builderRun.timer = 0;
+        }
+        return;
+      }
+      if (builderRun.phase === 'walk_out') {
+        const walkOutSpeed = clamp(width * 0.14, 95, 220) * (0.65 + preferences.santaSpeed * 0.75);
+        builderRun.x -= walkOutSpeed * dt;
+        if (builderRun.x < -28) {
+          builderRun = undefined;
+          return;
+        }
+        builderPose = {
+          x: builderRun.x, y: builderRun.y, facing: -1, opacity: 1,
+          tool: 'build', wave: 0, tint: '#1f7a56', phase: animTime,
+          moving: true, excited: false,
+        };
+        return;
+      }
+      builderRun = undefined;
     }
     if (!snowmanState) {
       snowmanWait -= dt;
@@ -627,31 +903,53 @@ function createSnowfall(options = {}) {
       const candidates = activeBeds.includes(floorBed)
         ? [floorBed]
         : activeBeds.filter(bed => !bed.isGround && bed.span >= 80);
-      let best = null;
-      for (const bed of candidates) {
-        const windowSize = Math.min(8, bed.depth.length);
-        if (windowSize < 3) continue;
-        for (let col = 0; col <= bed.depth.length - windowSize; col++) {
-          const centerX = bed.x + (col + windowSize / 2) * bed.step;
-          if (bed.isGround && width > 240 && (centerX < 40 || centerX > width - 160)) continue;
-          let sum = 0;
-          for (let offset = 0; offset < windowSize; offset++) sum += bed.depth[col + offset];
-          const avg = sum / windowSize;
-          if (avg >= 3.5 && (!best || avg > best.avg)) {
-            best = { bed, column: col + Math.floor(windowSize / 2), avg };
+      const pickBest = (minX, maxX) => {
+        let pick = null;
+        for (const bed of candidates) {
+          const windowSize = Math.min(8, bed.depth.length);
+          if (windowSize < 3) continue;
+          for (let col = 0; col <= bed.depth.length - windowSize; col++) {
+            const centerX = bed.x + (col + windowSize / 2) * bed.step;
+            if (bed.isGround && width > 240 && (centerX < minX || centerX > maxX)) continue;
+            let sum = 0;
+            for (let offset = 0; offset < windowSize; offset++) sum += bed.depth[col + offset];
+            const avg = sum / windowSize;
+            if (avg >= 3.5 && (!pick || avg > pick.avg)) {
+              pick = { bed, column: col + Math.floor(windowSize / 2), avg, centerX };
+            }
           }
         }
-      }
+        return pick;
+      };
+      const best = pickBest(Math.max(70, width * 0.42), Math.min(width - 90, width * 0.74))
+        || pickBest(40, width - 160);
       if (!best) {
         snowmanWait = 1.5;
         return;
       }
       snowmanState = { bed: best.bed, column: best.column, progress: 0 };
+      if (preferences.santaEnabled && best.bed.isGround) {
+        builderRun = {
+          phase: 'walk_in',
+          x: -24,
+          y: best.bed.y,
+          targetX: best.centerX,
+          standX: Math.max(24, best.centerX - 24),
+          facing: 1,
+          timer: 0,
+        };
+      } else {
+        builderRun = undefined;
+      }
     }
 
     const { bed, column } = snowmanState;
     if (!activeBeds.includes(bed) || column >= bed.depth.length) {
       snowmanState = undefined;
+      if (builderRun) {
+        builderRun.phase = 'walk_out';
+        builderRun.facing = -1;
+      }
       return;
     }
     const start = Math.max(0, column - 3);
@@ -664,9 +962,66 @@ function createSnowfall(options = {}) {
       if (snowmanState.progress <= 0) {
         snowmanState = undefined;
         snowmanWait = 4;
+        if (builderRun) {
+          builderRun.phase = 'walk_out';
+          builderRun.facing = -1;
+        }
         return;
       }
+    } else if (builderRun && preferences.santaEnabled && bed.isGround) {
+      builderRun.y = bed.y - avgDepth * 0.25;
+      builderRun.timer += dt;
+      if (builderRun.phase === 'walk_in') {
+        const walkInSpeed = clamp(width * 0.14, 95, 220) * (0.65 + preferences.santaSpeed * 0.75);
+        builderRun.x = Math.min(builderRun.standX, builderRun.x + walkInSpeed * dt);
+        if (builderRun.x >= builderRun.standX) {
+          builderRun.phase = 'build';
+          builderRun.timer = 0;
+        }
+        builderPose = {
+          x: builderRun.x, y: builderRun.y, facing: 1, opacity: 1,
+          tool: 'build', wave: 0, tint: '#1f7a56', phase: animTime,
+          moving: true, excited: false,
+        };
+      } else if (builderRun.phase === 'build') {
+        builderRun.x = builderRun.standX;
+        snowmanState.progress = Math.min(1, snowmanState.progress + dt / 3.4);
+        if (snowmanState.progress >= 1) {
+          builderRun.phase = 'admire';
+          builderRun.timer = 0;
+          if (santaFooter && !tractorRun && tractorWait > 1.6) tractorWait = 1.6;
+        }
+        builderPose = {
+          x: builderRun.x, y: builderRun.y, facing: 1, opacity: 1,
+          tool: 'build', wave: 0, tint: '#1f7a56', phase: animTime,
+          moving: false, excited: false,
+        };
+      } else if (builderRun.phase === 'admire') {
+        builderRun.x = Math.max(18, builderRun.standX - 8);
+        builderPose = {
+          x: builderRun.x, y: builderRun.y, facing: 1, opacity: 1,
+          tool: 'wave', wave: builderRun.timer, tint: '#1f7a56', phase: animTime,
+          moving: false, excited: builderRun.timer < 1.2,
+        };
+        if (builderRun.timer >= 3.0 && !tractorRun) {
+          builderRun.phase = 'walk_out';
+          builderRun.facing = -1;
+        }
+      } else if (builderRun.phase === 'walk_out') {
+        const walkOutSpeed = clamp(width * 0.14, 95, 220) * (0.65 + preferences.santaSpeed * 0.75);
+        builderRun.x -= walkOutSpeed * dt;
+        if (builderRun.x < -28) {
+          builderRun = undefined;
+        } else {
+          builderPose = {
+            x: builderRun.x, y: builderRun.y, facing: -1, opacity: 1,
+            tool: 'build', wave: 0, tint: '#1f7a56', phase: animTime,
+            moving: true, excited: false,
+          };
+        }
+      }
     } else {
+      builderRun = undefined;
       snowmanState.progress = Math.min(1, snowmanState.progress + dt / 5.5);
     }
     snowmanPose = {
@@ -691,6 +1046,7 @@ function createSnowfall(options = {}) {
       };
       sleighDir *= -1;
       sleighWait = sleighInterval * (0.85 + Math.random() * 0.4);
+      sleighGiftCd = 0.7;
     }
     const run = sleighRun;
     run.time += dt * clamp(preferences.santaSpeed + 0.35, 0.5, 1.2);
@@ -709,6 +1065,13 @@ function createSnowfall(options = {}) {
         powder: true,
       });
     }
+    if (activeGifts && x > 30 && x < width - 30) {
+      sleighGiftCd -= dt;
+      if (sleighGiftCd <= 0) {
+        sleighGiftCd = 0.9;
+        spawnGift(x - run.dir * 12, y);
+      }
+    }
     sleighPose = {
       x, y, dir: run.dir, time: run.time,
       opacity: clamp(Math.min(progress, 1 - progress) * 8, 0, 1),
@@ -720,10 +1083,12 @@ function createSnowfall(options = {}) {
     santaPose = undefined;
     patrolPoses = [];
     ropePose = tractorPose = undefined;
+    advanceSnowmanParts(dt);
     advanceSnowman(dt);
     advanceSleigh(dt);
 
-    if (!santaSurface || !preferences.santaEnabled || activeAccumulation === 0) {
+    const hasDepth = activeSnowflakes && activeAccumulation > 0;
+    if (!santaSurface || !preferences.santaEnabled || (!hasDepth && activeSnowflakes)) {
       santaRun = undefined;
       ropeRun = undefined;
       tractorRun = undefined;
@@ -734,7 +1099,7 @@ function createSnowfall(options = {}) {
     const groundBed = activeBeds.includes(beds.get(floor)) ? beds.get(floor) : undefined;
     const motionStep = dt * preferences.santaSpeed;
     if (santaFooter) advanceTractor(dt, motionStep, groundBed);
-    if (!activeAccumulate) {
+    if (!activeAccumulate && activeSnowflakes) {
       santaRun = undefined;
       ropeRun = undefined;
       santaForce = false;
@@ -747,6 +1112,7 @@ function createSnowfall(options = {}) {
     }
     if (ropeRun) advanceRope(motionStep);
 
+    const allowDry = santaForce || !activeSnowflakes;
     if (!santaRun) {
       if (!santaForce) {
         santaReadyIn -= dt;
@@ -754,7 +1120,7 @@ function createSnowfall(options = {}) {
       }
       const rail = scene.querySelector(santaSurface);
       const bed = beds.get(rail);
-      if (!activeBeds.includes(bed) || (!santaForce && !bed.depth.some(depth => depth >= 2))) {
+      if (!activeBeds.includes(bed) || (!allowDry && !bed.depth.some(depth => depth >= 2))) {
         santaReadyIn = Math.min(santaInterval, 3);
         return;
       }
@@ -789,7 +1155,10 @@ function createSnowfall(options = {}) {
     if (run.time <= sweepTime + entrance) {
       const entered = Math.min(1, run.time / entrance);
       const x = first.x + 20 * entered + rail.span * sweepProgress;
-      santaPose = { x, y: Math.max(33, rail.y) + Math.sin(run.time * 9) * 1.1, facing: 1 };
+      santaPose = {
+        x, y: Math.max(33, rail.y) + Math.sin(run.time * 9) * 1.1, facing: 1,
+        phase: animTime, moving: true, airborne: false, excited: santaExcited > 0,
+      };
       return;
     }
 
@@ -819,8 +1188,11 @@ function createSnowfall(options = {}) {
         shakeSnow(destination.bed, run.stopCleared, end);
         run.stopCleared = end;
       }
-      santaPose = { x, y: destination.y, facing: 1,
-        opacity: index === run.stops.length - 1 ? clamp((stopTime - phase) / 0.32, 0, 1) : 1 };
+      santaPose = {
+        x, y: destination.y, facing: 1,
+        opacity: index === run.stops.length - 1 ? clamp((stopTime - phase) / 0.32, 0, 1) : 1,
+        phase: animTime, moving: true, airborne: false, excited: santaExcited > 0,
+      };
       return;
     }
     const to = { x: destination.left, y: destination.y };
@@ -832,6 +1204,7 @@ function createSnowfall(options = {}) {
       y: Math.max(30, Math.max(33, from.y) + (Math.max(33, to.y) - Math.max(33, from.y)) * eased
         - Math.sin(progress * Math.PI) * arc),
       facing: Math.sign(to.x - from.x) || 1,
+      phase: animTime, moving: true, airborne: true, excited: santaExcited > 0,
     };
   }
 
@@ -870,8 +1243,11 @@ function createSnowfall(options = {}) {
     const previous = navColumn ?? column;
     shakeSnow(nav, Math.min(previous, column), Math.max(previous, column) + 1, facing);
     navColumn = column;
-    santaPose = { x: clamp(nav.x + nav.span * progress, 12, width - 12),
-      y: Math.max(33, nav.y), facing, sweep: Math.sin(navTime * 7) * 6 };
+    santaPose = {
+      x: clamp(nav.x + nav.span * progress, 12, width - 12),
+      y: Math.max(33, nav.y), facing, sweep: Math.sin(navTime * 7) * 6,
+      phase: animTime, moving: true, airborne: false, excited: santaExcited > 0,
+    };
   }
 
   function advancePagePatrol(patrol, rail, dt, index) {
@@ -900,15 +1276,21 @@ function createSnowfall(options = {}) {
     const tint = index === 0 ? '#23756d' : '#5b4c9a';
     if (jump < 1) {
       const arc = clamp(Math.hypot(destination.left - fromX, destination.y - fromY) * 0.15, 20, 92);
-      return { x: fromX + (destination.left - fromX) * eased,
+      return {
+        x: fromX + (destination.left - fromX) * eased,
         y: Math.max(32, fromY + (destination.y - fromY) * eased - Math.sin(jump * Math.PI) * arc),
-        facing: Math.sign(destination.left - fromX) || 1, tint };
+        facing: Math.sign(destination.left - fromX) || 1, tint,
+        phase: animTime + index * 1.7, moving: true, airborne: true, excited: santaExcited > 0,
+      };
     }
     const x = destination.left + (destination.right - destination.left) * sweep;
     const end = Math.floor((x - destination.bed.x) / destination.bed.step) + 1;
     shakeSnow(destination.bed, patrol.cleared, end);
     patrol.cleared = end;
-    return { x, y: Math.max(32, destination.y), facing: 1, tint, sweep: Math.sin(patrol.time * 8) * 6 };
+    return {
+      x, y: Math.max(32, destination.y), facing: 1, tint, sweep: Math.sin(patrol.time * 8) * 6,
+      phase: animTime + index * 1.7, moving: true, airborne: false, excited: santaExcited > 0,
+    };
   }
 
   function sweepBounds(element) {
@@ -954,7 +1336,7 @@ function createSnowfall(options = {}) {
     if (bed && run.y === targetY) {
       const first = Math.max(0, Math.floor((anchor - 22 - bed.x) / bed.step));
       const last = Math.min(bed.depth.length, Math.ceil((anchor + 22 - bed.x) / bed.step));
-      const hasSnow = run.cleaning > 0 || bed.depth.subarray(first, last).some(depth => depth >= 0.45);
+      const hasSnow = run.cleaning > 0 || !activeSnowflakes || bed.depth.subarray(first, last).some(depth => depth >= 0.45);
       if (hasSnow) {
         run.cleaning += dt;
         const progress = clamp(run.cleaning / 2.8, 0, 1);
@@ -968,8 +1350,11 @@ function createSnowfall(options = {}) {
         run.cleaning = run.cleared = 0;
       }
     }
-    ropePose = { anchor, x: anchor, y: run.y, sweep,
-      facing: anchor < width / 2 ? 1 : -1, opacity: clamp((end - run.y) / 25, 0, 1) };
+    ropePose = {
+      anchor, x: anchor, y: run.y, sweep,
+      facing: anchor < width / 2 ? 1 : -1, opacity: clamp((end - run.y) / 25, 0, 1),
+      phase: animTime, moving: sweep !== 0, airborne: true, excited: santaExcited > 0,
+    };
     if (!bed && run.y === end) ropeRun = undefined;
   }
 
@@ -981,7 +1366,10 @@ function createSnowfall(options = {}) {
     if (!tractorRun) {
       tractorWait -= dt;
       if (!patrols && tractorWait > 0) return;
-      if (!patrols && !bed.depth.some(depth => depth >= 1.5)) {
+      if (builderRun && ['walk_in', 'build'].includes(builderRun.phase) && snowmanState && snowmanState.progress < 0.78) {
+        return;
+      }
+      if (!patrols && activeSnowflakes && !bed.depth.some(depth => depth >= 1.5)) {
         tractorWait = 3;
         return;
       }
@@ -1002,9 +1390,16 @@ function createSnowfall(options = {}) {
     if (!stationary) {
       shakeSnow(bed, end, run.cleared, -1);
       run.cleared = end;
+      tractorSmokeCd -= dt;
+      if (tractorSmokeCd <= 0 && tractorSmoke.length < 30 && x > 10 && x < width - 10) {
+        tractorSmokeCd = 0.18;
+        tractorSmoke.push({ x: x - 13, y: height - 25, r: 2.5, alpha: 0.48 });
+      }
     }
-    tractorPose = { x, y: height - 1, stationary, wave: run.time - pauseAt,
-      opacity: clamp((drive + pause + 0.9 - run.time) / 0.9, 0, 1) };
+    tractorPose = {
+      x, y: height - 1, stationary, wave: run.time - pauseAt,
+      opacity: clamp((drive + pause + 0.9 - run.time) / 0.9, 0, 1), phase: animTime,
+    };
     if (run.time >= drive + pause + 0.9) tractorRun = undefined;
   }
 
@@ -1035,9 +1430,12 @@ function createSnowfall(options = {}) {
   }
 
   function shakeSnow(bed, start, end, direction = 1) {
-    if (start < end) snapIcicles(bed, start, end);
+    if (start < end) {
+      snapIcicles(bed, start, end);
+      bed.frost = Math.max(0, bed.frost - 0.18);
+    }
     if (snowmanState && snowmanState.bed === bed && snowmanState.column >= start - 4 && snowmanState.column <= end + 4) {
-      popSnowman(direction);
+      popSnowman(direction, { rammed: true });
     }
     for (let index = start; index < Math.min(end, bed.depth.length); index++) {
       const depth = bed.depth[index];
@@ -1057,20 +1455,61 @@ function createSnowfall(options = {}) {
 
   function draw() {
     context.clearRect(0, 0, width, height);
-    context.fillStyle = flakeColor;
-    for (const bed of activeBeds) {
-      context.beginPath();
-      context.moveTo(bed.x, bed.y);
-      for (let index = 0; index < bed.depth.length; index++) {
-        context.lineTo(bed.x + (index + 0.5) * bed.step, bed.y - bed.depth[index]);
-      }
-      context.lineTo(bed.x + bed.span, bed.y);
-      context.closePath();
-      context.fill();
-    }
-    if (activeIcicles) drawIcicles(context, activeBeds, flakeColor, height);
+    drawFrost(context, activeBeds, height, width);
 
-    if (activeShape === 'circle' && !activeParallax) {
+    if (activeSnowflakes) {
+      context.fillStyle = flakeColor;
+      for (const bed of activeBeds) {
+        context.beginPath();
+        context.moveTo(bed.x, bed.y);
+        for (let index = 0; index < bed.depth.length; index++) {
+          context.lineTo(bed.x + (index + 0.5) * bed.step, bed.y - bed.depth[index]);
+        }
+        context.lineTo(bed.x + bed.span, bed.y);
+        context.closePath();
+        context.fill();
+      }
+      if (activeIcicles) drawIcicles(context, activeBeds, flakeColor, height);
+
+      if (activeShape === 'circle' && !activeParallax) {
+        context.globalAlpha = 0.84;
+        context.beginPath();
+        for (const { x, y, radius } of particles) {
+          context.moveTo(x + radius, y);
+          context.arc(x, y, radius, 0, Math.PI * 2);
+        }
+        context.fill();
+      } else {
+        const circleBuckets = [[], [], []];
+        const crystals = [];
+        for (const particle of particles) {
+          const layer = particle.layer ?? 1;
+          if (particle.crystal) crystals.push(particle);
+          else circleBuckets[layer].push(particle);
+        }
+        context.fillStyle = flakeColor;
+        for (let layer = 0; layer < 3; layer++) {
+          const bucket = circleBuckets[layer];
+          if (!bucket.length) continue;
+          context.globalAlpha = activeParallax ? LAYER_ALPHAS[layer] : 0.84;
+          context.beginPath();
+          for (const { x, y, radius } of bucket) {
+            context.moveTo(x + radius, y);
+            context.arc(x, y, radius, 0, Math.PI * 2);
+          }
+          context.fill();
+        }
+        if (crystals.length) {
+          context.strokeStyle = flakeColor;
+          context.lineCap = 'round';
+          for (const particle of crystals) {
+            context.globalAlpha = activeParallax ? LAYER_ALPHAS[particle.layer ?? 1] : 0.9;
+            drawCrystal(context, particle);
+          }
+        }
+      }
+    } else if (particles.length) {
+      context.fillStyle = flakeColor;
       context.globalAlpha = 0.84;
       context.beginPath();
       for (const { x, y, radius } of particles) {
@@ -1078,42 +1517,20 @@ function createSnowfall(options = {}) {
         context.arc(x, y, radius, 0, Math.PI * 2);
       }
       context.fill();
-    } else {
-      const circleBuckets = [[], [], []];
-      const crystals = [];
-      for (const particle of particles) {
-        const layer = particle.layer ?? 1;
-        if (particle.crystal) crystals.push(particle);
-        else circleBuckets[layer].push(particle);
-      }
-      context.fillStyle = flakeColor;
-      for (let layer = 0; layer < 3; layer++) {
-        const bucket = circleBuckets[layer];
-        if (!bucket.length) continue;
-        context.globalAlpha = activeParallax ? LAYER_ALPHAS[layer] : 0.84;
-        context.beginPath();
-        for (const { x, y, radius } of bucket) {
-          context.moveTo(x + radius, y);
-          context.arc(x, y, radius, 0, Math.PI * 2);
-        }
-        context.fill();
-      }
-      if (crystals.length) {
-        context.strokeStyle = flakeColor;
-        context.lineCap = 'round';
-        for (const particle of crystals) {
-          context.globalAlpha = activeParallax ? LAYER_ALPHAS[particle.layer ?? 1] : 0.9;
-          drawCrystal(context, particle);
-        }
-      }
     }
+
     context.globalAlpha = 1;
+    if (giftDrops.length) drawGifts(context, giftDrops);
     if (snowmanPose) drawSnowman(context, snowmanPose);
+    if (snowmanParts.length) drawSnowmanParts(context, snowmanParts);
+    if (builderPose) drawSanta(context, builderPose);
     if (santaPose) drawSanta(context, santaPose);
     for (const pose of patrolPoses) drawSanta(context, pose);
     if (ropePose) drawRopeSanta(context, ropePose);
+    if (tractorSmoke.length) drawSmoke(context, tractorSmoke);
     if (tractorPose) drawTractorSanta(context, tractorPose);
     if (sleighPose) drawSleigh(context, sleighPose);
+    if (santaSparkles.length) drawSparkles(context, santaSparkles);
   }
 
   function tick(now) {
@@ -1154,12 +1571,19 @@ function createSnowfall(options = {}) {
 
   function clear() {
     particles.length = 0;
+    giftDrops.length = 0;
+    tractorSmoke.length = 0;
+    santaSparkles.length = 0;
     spawnCredit = 0;
     snowmanState = undefined;
     snowmanPose = undefined;
+    snowmanParts.length = 0;
+    builderRun = undefined;
+    builderPose = undefined;
     for (const bed of beds.values()) {
       bed.depth.fill(0);
       bed.icicles?.fill(0);
+      bed.frost = 0;
     }
     context.clearRect(0, 0, width, height);
   }
@@ -1223,13 +1647,18 @@ function createSnowfall(options = {}) {
     }
     let modifiedPresetField = false;
     const presetFields = new Set(['intensity', 'accumulation', 'wind', 'gusts', 'flakeShape', 'parallax']);
-    const boolKeys = ['enabled', 'accumulate', 'ground', 'interactive', 'melt', 'gusts',
-      'parallax', 'icicles', 'sleigh', 'snowman', 'santaEnabled'];
+    const boolKeys = ['enabled', 'snowflakes', 'accumulate', 'ground', 'interactive', 'melt', 'gusts',
+      'parallax', 'icicles', 'gifts', 'sleigh', 'snowman', 'santaEnabled'];
     for (const key of boolKeys) {
       if (patch[key] !== undefined) {
         preferences[key] = Boolean(patch[key]);
         if (presetFields.has(key)) modifiedPresetField = true;
       }
+    }
+    if (patch.freeze !== undefined) {
+      activeFreeze = typeof patch.freeze === 'string' ? patch.freeze : Boolean(patch.freeze);
+      preferences.freeze = Boolean(activeFreeze);
+      refresh();
     }
     if (patch.intensity !== undefined) {
       if (!Number.isFinite(patch.intensity)) throw new TypeError('Snowfall intensity must be a finite number.');
@@ -1268,6 +1697,7 @@ function createSnowfall(options = {}) {
     return {
       running,
       enabled: activeEnabled,
+      snowflakes: activeSnowflakes,
       intensity: density,
       opacity: activeOpacity,
       accumulation: activeAccumulation,
@@ -1280,6 +1710,8 @@ function createSnowfall(options = {}) {
       flakeShape: preferences.flakeShape,
       parallax: preferences.parallax,
       icicles: preferences.icicles,
+      freeze: activeFreeze,
+      gifts: activeGifts,
       sleigh: preferences.sleigh,
       snowman: preferences.snowman,
       santaEnabled: preferences.santaEnabled,
@@ -1294,6 +1726,11 @@ function createSnowfall(options = {}) {
   function burst(x, y, count = 16) {
     if (dirty) measure();
     burstAt(x ?? width / 2, y ?? height / 2, count);
+  }
+
+  function dropGift(x, y = -12) {
+    if (dirty) measure();
+    spawnGift(x, y);
   }
 
   function triggerGust(strength = 0.85, duration = 3.5) {
@@ -1324,6 +1761,7 @@ function createSnowfall(options = {}) {
       duration: clamp(width / 115, 5, 11),
     };
     sleighDir *= -1;
+    sleighGiftCd = 0.6;
   }
 
   function applyPreferences() {
@@ -1336,11 +1774,15 @@ function createSnowfall(options = {}) {
       }
       refresh();
     }
-    if (activeAccumulate !== preferences.accumulate || activeGround !== preferences.ground || activeEnabled !== preferences.enabled) {
+    if (activeAccumulate !== preferences.accumulate || activeGround !== preferences.ground
+      || activeEnabled !== preferences.enabled || activeSnowflakes !== preferences.snowflakes
+      || Boolean(activeFreeze) !== preferences.freeze) {
+      if (typeof activeFreeze !== 'string') activeFreeze = preferences.freeze;
       refresh();
     }
     ({
       enabled: activeEnabled,
+      snowflakes: activeSnowflakes,
       opacity: activeOpacity,
       accumulate: activeAccumulate,
       ground: activeGround,
@@ -1351,6 +1793,7 @@ function createSnowfall(options = {}) {
       flakeShape: activeShape,
       parallax: activeParallax,
       icicles: activeIcicles,
+      gifts: activeGifts,
     } = preferences);
     if (activeShape === 'circle' && !activeParallax) {
       for (const particle of particles) {
@@ -1413,8 +1856,16 @@ function createSnowfall(options = {}) {
   doc.addEventListener('pointerdown', event => {
     if (!activeInteractive || !activeEnabled || !running) return;
     if (panel?.containsEvent(event)) return;
+    const px = event.clientX - left;
+    const py = event.clientY - top;
     pointer = { x: event.clientX, y: event.clientY, time: event.timeStamp };
-    if (bursts) burstAt(event.clientX - left, event.clientY - top, 14);
+    const hit = hitSantaAt(px, py, 30);
+    if (hit) {
+      santaExcited = 1.6;
+      emitSparkles(hit.x, hit.y - 16, 10, true);
+      if (activeGifts) spawnGift(hit.x, Math.max(-10, hit.y - 80));
+    }
+    if (bursts) burstAt(px, py, 14);
   }, { ...eventOptions, passive: true });
   doc.addEventListener('pointerup', event => {
     if (event.pointerType === 'touch') forgetPointer();
@@ -1431,6 +1882,7 @@ function createSnowfall(options = {}) {
       showSanta: Boolean(santaSurface),
       showSleigh: Boolean(sleighConfig),
       showSnowman: Boolean(snowmanOption || santa?.snowman),
+      showGifts: Boolean(santaSurface || sleighConfig || activeGifts),
       position: settingsPosition,
       theme: settingsTheme,
       label: settingsLabel,
@@ -1447,6 +1899,7 @@ function createSnowfall(options = {}) {
       change: (key, value) => {
         preferences.intensity = density;
         preferences[key] = value;
+        if (key === 'freeze') activeFreeze = Boolean(value);
         if (['intensity', 'accumulation', 'wind', 'gusts', 'flakeShape', 'parallax'].includes(key)) {
           preferences.preset = 'custom';
         }
@@ -1461,7 +1914,7 @@ function createSnowfall(options = {}) {
   start();
   return {
     start, stop, clear, refresh, setIntensity, setEnabled, setWind, setPreset,
-    update, getState, burst, triggerGust, triggerSanta, triggerSleigh, destroy,
+    update, getState, burst, dropGift, triggerGust, triggerSanta, triggerSleigh, destroy,
   };
 }
 
@@ -1523,6 +1976,108 @@ function drawIcicles(context, activeBeds, color, height) {
       context.closePath();
       context.fill();
     }
+  }
+  context.restore();
+}
+
+function drawFrost(context, activeBeds, height, width) {
+  context.save();
+  for (const bed of activeBeds) {
+    if (bed.isGround || !bed.frost || bed.frost <= 0.02 || bed.height < 8) continue;
+    const f = bed.frost;
+    const bx = Math.max(0, bed.x);
+    const right = Math.min(width, bed.x + bed.span);
+    const bw = right - bx;
+    const bh = Math.min(bed.height, height - bed.y);
+    if (bw < 10 || bh < 8) continue;
+
+    const topGlow = context.createLinearGradient(bx, bed.y, bx, bed.y + Math.min(28, bh));
+    topGlow.addColorStop(0, `rgba(198, 236, 255, ${(0.24 * f).toFixed(3)})`);
+    topGlow.addColorStop(1, 'rgba(198, 236, 255, 0)');
+    context.fillStyle = topGlow;
+    context.fillRect(bx, bed.y, bw, Math.min(28, bh));
+
+    context.strokeStyle = `rgba(186, 230, 255, ${(0.55 * f).toFixed(3)})`;
+    context.lineWidth = 1.4;
+    context.strokeRect(bx + 0.75, bed.y + 0.75, Math.max(1, bw - 1.5), Math.max(1, bh - 1.5));
+
+    const frond = Math.min(18, bw * 0.25, bh * 0.4) * f;
+    if (frond >= 3) {
+      context.strokeStyle = `rgba(220, 244, 255, ${(0.72 * f).toFixed(3)})`;
+      context.lineWidth = 1;
+      for (const [cx, cy, sx, sy] of [
+        [bx, bed.y, 1, 1],
+        [right, bed.y, -1, 1],
+        [bx, bed.y + bh, 1, -1],
+        [right, bed.y + bh, -1, -1],
+      ]) {
+        context.beginPath();
+        context.moveTo(cx, cy);
+        context.lineTo(cx + sx * frond, cy + sy * frond * 0.6);
+        context.moveTo(cx + sx * frond * 0.35, cy + sy * frond * 0.21);
+        context.lineTo(cx + sx * frond * 0.7, cy + sy * frond * 0.08);
+        context.moveTo(cx + sx * frond * 0.35, cy + sy * frond * 0.21);
+        context.lineTo(cx + sx * frond * 0.2, cy + sy * frond * 0.65);
+        context.stroke();
+      }
+    }
+  }
+  context.restore();
+}
+
+function drawGifts(context, gifts) {
+  context.save();
+  for (const gift of gifts) {
+    const gx = Math.round(gift.x);
+    const gy = Math.round(gift.y);
+    context.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    context.lineWidth = 0.9;
+    context.beginPath();
+    context.moveTo(gx - 7, gy - 12);
+    context.lineTo(gx - 4, gy - 3);
+    context.moveTo(gx + 7, gy - 12);
+    context.lineTo(gx + 4, gy - 3);
+    context.stroke();
+
+    context.fillStyle = '#f2f7ff';
+    context.beginPath();
+    context.arc(gx, gy - 12, 8, Math.PI, 0);
+    context.closePath();
+    context.fill();
+
+    context.fillStyle = gift.color;
+    context.fillRect(gx - 5, gy - 4, 10, 9);
+    context.fillStyle = gift.ribbon;
+    context.fillRect(gx - 1, gy - 4, 2, 9);
+    context.fillRect(gx - 5, gy - 0.5, 10, 2);
+  }
+  context.restore();
+}
+
+function drawSmoke(context, puffs) {
+  context.save();
+  for (const puff of puffs) {
+    context.fillStyle = `rgba(220, 232, 246, ${clamp(puff.alpha, 0, 1).toFixed(2)})`;
+    context.beginPath();
+    context.arc(puff.x, puff.y, puff.r, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawSparkles(context, sparkles) {
+  context.save();
+  for (const spark of sparkles) {
+    context.globalAlpha = clamp(spark.alpha, 0, 1);
+    context.strokeStyle = spark.color;
+    context.lineWidth = 1.1;
+    const s = spark.size;
+    context.beginPath();
+    context.moveTo(spark.x - s, spark.y);
+    context.lineTo(spark.x + s, spark.y);
+    context.moveTo(spark.x, spark.y - s);
+    context.lineTo(spark.x, spark.y + s);
+    context.stroke();
   }
   context.restore();
 }
@@ -1593,6 +2148,65 @@ function drawSnowman(context, { x, y, progress, color }) {
   context.restore();
 }
 
+function drawSnowmanParts(context, parts) {
+  for (const part of parts) {
+    const alpha = clamp(part.life / Math.min(1, part.maxLife), 0, 1);
+    if (alpha <= 0) continue;
+    context.save();
+    context.translate(Math.round(part.x), Math.round(part.y));
+    context.rotate(part.rot);
+    context.globalAlpha = alpha;
+    if (part.kind === 'base' || part.kind === 'mid' || part.kind === 'head') {
+      context.fillStyle = part.color;
+      context.beginPath();
+      context.arc(0, 0, part.r, 0, Math.PI * 2);
+      context.fill();
+      context.strokeStyle = 'rgba(130, 165, 200, 0.4)';
+      context.lineWidth = 1;
+      context.stroke();
+      if (part.kind === 'mid') {
+        context.fillStyle = '#252b38';
+        context.beginPath();
+        context.arc(0, -2, 1.1, 0, Math.PI * 2);
+        context.arc(0, 2, 1.1, 0, Math.PI * 2);
+        context.fill();
+        context.strokeStyle = '#6c4932';
+        context.lineWidth = 1.4;
+        context.beginPath();
+        context.moveTo(-7, -1);
+        context.lineTo(-14, -6);
+        context.moveTo(7, -1);
+        context.lineTo(14, -6);
+        context.stroke();
+      } else if (part.kind === 'head') {
+        context.fillStyle = '#252b38';
+        context.beginPath();
+        context.arc(-2, -1.5, 0.9, 0, Math.PI * 2);
+        context.arc(2, -1.5, 0.9, 0, Math.PI * 2);
+        context.fill();
+        context.fillStyle = '#f07c2e';
+        context.beginPath();
+        context.moveTo(0, 0);
+        context.lineTo(6, 0.8);
+        context.lineTo(0, 1.8);
+        context.closePath();
+        context.fill();
+      }
+    } else if (part.kind === 'hat') {
+      context.fillStyle = '#222938';
+      context.fillRect(-6, 0, 12, 2);
+      context.fillRect(-4, -6.5, 8, 6.5);
+      context.fillStyle = '#d93848';
+      context.fillRect(-4, -1.5, 8, 1.5);
+    } else if (part.kind === 'scarf') {
+      context.fillStyle = '#d93848';
+      context.fillRect(-5, -2, 10, 2.5);
+      context.fillRect(2, -2, 2.5, 6);
+    }
+    context.restore();
+  }
+}
+
 function drawSleigh(context, { x, y, dir, time, opacity }) {
   context.save();
   context.translate(Math.round(x), Math.round(y));
@@ -1657,9 +2271,11 @@ function drawSleigh(context, { x, y, dir, time, opacity }) {
   context.lineTo(44, -12);
   context.stroke();
 
-  // Two reindeer
+  // Two galloping reindeer
   for (const [rx, lead] of [[24, false], [44, true]]) {
-    const bob = Math.sin(time * 9 + (lead ? 0 : 1.4)) * 2;
+    const offset = lead ? 0 : 1.4;
+    const bob = Math.sin(time * 9 + offset) * 2;
+    const stride = Math.sin(time * 14 + offset) * 3.2;
     context.save();
     context.translate(rx, -4 + bob);
     context.fillStyle = '#7e5234';
@@ -1670,9 +2286,9 @@ function drawSleigh(context, { x, y, dir, time, opacity }) {
     context.lineWidth = 1.4;
     context.beginPath();
     context.moveTo(-4, -3);
-    context.lineTo(-6, 3);
+    context.lineTo(-5 - stride, 3);
     context.moveTo(4, -3);
-    context.lineTo(6, 3);
+    context.lineTo(5 + stride, 3);
     context.stroke();
     context.fillStyle = '#7e5234';
     context.beginPath();
@@ -1687,6 +2303,10 @@ function drawSleigh(context, { x, y, dir, time, opacity }) {
     context.lineTo(7, -15);
     context.stroke();
     if (lead) {
+      context.fillStyle = 'rgba(255, 76, 76, 0.35)';
+      context.beginPath();
+      context.arc(9, -10, 3.6, 0, Math.PI * 2);
+      context.fill();
       context.fillStyle = '#ff4242';
       context.beginPath();
       context.arc(9, -10, 1.5, 0, Math.PI * 2);
@@ -1698,7 +2318,7 @@ function drawSleigh(context, { x, y, dir, time, opacity }) {
 }
 
 function mountSettings({
-  doc, values, showSanta, showSleigh, showSnowman, position, theme, label, clear, applyPreset, change,
+  doc, values, showSanta, showSleigh, showSnowman, showGifts, position, theme, label, clear, applyPreset, change,
 }) {
   const host = doc.createElement('div');
   host.setAttribute('data-snowfall-settings', '');
@@ -1787,7 +2407,8 @@ function mountSettings({
     <details>
       <summary></summary>
       <div class="panel">
-        <label>Snowfall <input type="checkbox" name="enabled"></label>
+        <label>Enabled <input type="checkbox" name="enabled"></label>
+        <label>Snowflakes <input type="checkbox" name="snowflakes"></label>
         <label>Preset
           <select name="preset">
             <option value="custom">Custom</option>
@@ -1815,6 +2436,7 @@ function mountSettings({
         </label>
         <label>Depth parallax <input type="checkbox" name="parallax"></label>
         <label>Hanging icicles <input type="checkbox" name="icicles"></label>
+        <label>Element frost <input type="checkbox" name="freeze"></label>
         <label>Collect on elements <input type="checkbox" name="accumulate"></label>
         <label>Collect at the bottom <input type="checkbox" name="ground"></label>
         <label>React to pointer <input type="checkbox" name="interactive"></label>
@@ -1824,6 +2446,7 @@ function mountSettings({
           <input type="range" name="santaSpeed" min="20" max="100"></label>` : ''}
         ${showSleigh ? `<label>Flying sleigh <input type="checkbox" name="sleigh"></label>` : ''}
         ${showSnowman ? `<label>Snowman <input type="checkbox" name="snowman"></label>` : ''}
+        ${showGifts ? `<label>Gift drops <input type="checkbox" name="gifts"></label>` : ''}
         <button type="button">Clear snow</button>
       </div>
     </details>`;
@@ -1891,11 +2514,20 @@ function updateSlider(input, value) {
   input.previousElementSibling.value = percent + '%';
 }
 
-function drawSanta(context, { x, y, facing, opacity = 1, tool = 'broom', wave = 0, sweep = 0, tint = '#ab2435' }) {
+function drawSanta(context, {
+  x, y, facing, opacity = 1, tool = 'broom', wave = 0, sweep = 0, tint = '#ab2435',
+  phase = 0, moving = false, airborne = false, excited = false,
+}) {
   context.save();
   context.translate(Math.round(x), Math.round(y));
   context.scale(facing, 1);
   context.globalAlpha = opacity;
+  const stride = moving && !airborne ? Math.sin(phase * 14) : 0;
+  const bob = moving && !airborne
+    ? -Math.abs(stride) * 1.4
+    : (excited ? -Math.abs(Math.sin(phase * 16)) * 4.5 : 0);
+  const hatSway = Math.sin(phase * 6) * 2.2 + (airborne ? -2.5 : 0);
+
   const oval = (color, cx, cy, rx, ry) => {
     context.fillStyle = color;
     context.beginPath();
@@ -1903,55 +2535,102 @@ function drawSanta(context, { x, y, facing, opacity = 1, tool = 'broom', wave = 
     context.fill();
   };
 
-  oval('#562338', -8, -12, 5, 7);
-  oval(tint, 0, -9, 8, 7);
-  oval('#251d2b', -4, -2, 4, 2);
-  oval('#251d2b', 5, -2, 4, 2);
+  oval('#562338', -8, -12 + bob, 5, 7);
+  oval(tint, 0, -9 + bob, 8, 7);
+  oval('#251d2b', -4 - stride * 2.5, -2 + (airborne ? -2 : Math.max(0, stride) * -1.4), 4, 2);
+  oval('#251d2b', 5 + stride * 2.5, -2 + (airborne ? -1 : Math.max(0, -stride) * -1.4), 4, 2);
   context.fillStyle = '#302229';
-  context.fillRect(-7, -8, 14, 2);
+  context.fillRect(-7, -8 + bob, 14, 2);
   context.fillStyle = '#ffcc69';
-  context.fillRect(-1, -9, 3, 4);
+  context.fillRect(-1, -9 + bob, 3, 4);
 
-  oval('#f6bd96', 1, -19, 6, 6);
-  oval('#fff4e9', 2, -16, 6, 4);
-  oval('#332633', 4, -20, 0.85, 1);
+  oval('#f6bd96', 1, -19 + bob, 6, 6);
+  oval('#f28f8f', 3.2, -18.2 + bob, 1.4, 0.9);
+  oval('#fff4e9', 2, -16 + bob, 6, 4);
+  const blinking = Math.floor(phase * 1.3) % 6 === 0 && (phase * 1.3) % 1 < 0.12;
+  if (blinking) {
+    context.fillStyle = '#332633';
+    context.fillRect(3, -20.2 + bob, 2.2, 0.8);
+  } else {
+    oval('#332633', 4, -20 + bob, 0.85, 1);
+  }
   if (tool === 'wave') {
     context.strokeStyle = '#943a43';
     context.lineWidth = 1.2;
     context.beginPath();
-    context.arc(3, -17.5, 2.6, 0.1, Math.PI - 0.1);
+    context.arc(3, -17.5 + bob, 2.6, 0.1, Math.PI - 0.1);
     context.stroke();
+  } else if (tool === 'shock') {
+    context.fillStyle = '#943a43';
+    context.beginPath();
+    context.arc(3.5, -16.8 + bob, 1.4, 0, Math.PI * 2);
+    context.fill();
   }
   context.fillStyle = '#dc3947';
   context.beginPath();
-  context.moveTo(-6, -23);
-  context.quadraticCurveTo(-9, -34, 1, -30);
-  context.lineTo(8, -23);
+  context.moveTo(-6, -23 + bob);
+  context.quadraticCurveTo(-9 + hatSway, -34 + bob, 1, -30 + bob);
+  context.lineTo(8, -23 + bob);
   context.closePath();
   context.fill();
-  oval('#fff4e9', -7, -29, 2.6, 2.6);
-  oval('#fff4e9', 0, -23, 7, 2);
+  oval('#fff4e9', -7 + hatSway * 0.7, -29 + bob + hatSway * 0.25, 2.6, 2.6);
+  oval('#fff4e9', 0, -23 + bob, 7, 2);
 
   if (tool === 'wave') {
     const hand = 13 + Math.sin(wave * 9) * 4;
     context.strokeStyle = '#dc3947';
     context.lineWidth = 4;
     context.beginPath();
-    context.moveTo(5, -12);
-    context.lineTo(10, -17);
-    context.lineTo(hand, -24);
+    context.moveTo(5, -12 + bob);
+    context.lineTo(10, -17 + bob);
+    context.lineTo(hand, -24 + bob);
     context.stroke();
-    oval('#fff4e9', hand, -24, 2.6, 2.8);
+    oval('#fff4e9', hand, -24 + bob, 2.6, 2.8);
+  } else if (tool === 'build') {
+    const pat = Math.sin(phase * 11) * 2.6;
+    context.strokeStyle = tint;
+    context.lineWidth = 3.5;
+    context.beginPath();
+    context.moveTo(4, -12 + bob);
+    context.lineTo(11, -13 + bob + pat);
+    context.stroke();
+    oval('#fff4e9', 12, -13 + bob + pat, 2.4, 2.4);
+    oval('#ffffff', 14.5, -13 + bob + pat, 2.2, 2.2);
+  } else if (tool === 'shock') {
+    const waveY = -25 + bob + Math.sin(phase * 20) * 2.5;
+    context.strokeStyle = tint;
+    context.lineWidth = 3.5;
+    context.beginPath();
+    context.moveTo(5, -12 + bob);
+    context.lineTo(10, waveY);
+    context.moveTo(-5, -12 + bob);
+    context.lineTo(-9, waveY);
+    context.stroke();
+    oval('#fff4e9', 10, waveY, 2.4, 2.4);
+    oval('#fff4e9', -9, waveY, 2.4, 2.4);
+    context.fillStyle = '#ffd85a';
+    context.fillRect(0, -43 + bob, 2.4, 7);
+    context.fillRect(0, -34 + bob, 2.4, 2.4);
   } else if (tool === 'broom' || tool === 'rope') {
     context.strokeStyle = '#9c613f';
     context.lineWidth = 1.5;
     context.beginPath();
-    context.moveTo(8, -12);
+    context.moveTo(8, -12 + bob);
     context.lineTo(16 + sweep, -1);
     context.stroke();
     oval('#eac07e', 17 + sweep, -1, 4, 2);
-    oval('#fff4e9', 8, -11, 2.5, 2.5);
-    if (tool === 'rope') oval('#fff4e9', -3, -15, 2.5, 2.5);
+    oval('#fff4e9', 8, -11 + bob, 2.5, 2.5);
+    if (tool === 'rope') oval('#fff4e9', -3, -15 + bob, 2.5, 2.5);
+    if (excited) {
+      const waveY = -21 + bob + Math.sin(phase * 18) * 3;
+      context.strokeStyle = '#dc3947';
+      context.lineWidth = 3;
+      context.beginPath();
+      context.moveTo(-5, -12 + bob);
+      context.lineTo(-10, waveY);
+      context.stroke();
+      oval('#fff4e9', -10, waveY, 2.2, 2.2);
+    }
   }
   context.restore();
 }
@@ -1969,11 +2648,24 @@ function drawRopeSanta(context, pose) {
   drawSanta(context, { ...pose, tool: 'rope' });
 }
 
-function drawTractorSanta(context, { x, y, stationary, wave, opacity }) {
-  drawSanta(context, { x: x + 8, y: y - 12, facing: -1, opacity, tool: stationary ? 'wave' : 'drive', wave });
+function drawTractorSanta(context, { x, y, stationary, wave, opacity, phase = 0 }) {
+  drawSanta(context, { x: x + 8, y: y - 12, facing: -1, opacity, tool: stationary ? 'wave' : 'drive', wave, phase });
   context.save();
   context.translate(Math.round(x), Math.round(y));
   context.globalAlpha = opacity;
+
+  const beam = context.createLinearGradient(-24, -13, -72, -13);
+  beam.addColorStop(0, 'rgba(255, 225, 160, 0.2)');
+  beam.addColorStop(1, 'rgba(255, 225, 160, 0)');
+  context.fillStyle = beam;
+  context.beginPath();
+  context.moveTo(-24, -15);
+  context.lineTo(-72, -24);
+  context.lineTo(-72, -2);
+  context.lineTo(-24, -11);
+  context.closePath();
+  context.fill();
+
   context.fillStyle = '#236b6a';
   context.fillRect(-23, -18, 24, 11);
   context.fillRect(-17, -9, 43, 5);
@@ -2025,7 +2717,10 @@ if (currentScript && currentScript.hasAttribute('data-snowfall-auto')) {
   }
   if (attr('data-color')) autoOptions.color = attr('data-color');
   if (attr('data-flake-shape')) autoOptions.flakeShape = attr('data-flake-shape');
+  if (attr('data-snowflakes') === 'false') autoOptions.snowflakes = false;
   if (flag('data-icicles')) autoOptions.icicles = true;
+  if (flag('data-freeze')) autoOptions.freeze = true;
+  if (flag('data-gifts')) autoOptions.gifts = true;
   if (flag('data-sleigh')) autoOptions.sleigh = true;
   if (flag('data-snowman')) autoOptions.snowman = true;
   if (flag('data-parallax')) autoOptions.parallax = true;

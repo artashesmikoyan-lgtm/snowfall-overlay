@@ -496,7 +496,117 @@
     assert(triggeredSantaPoses > 0, 'triggerSanta launches Santa immediately even on a dry rail');
     dryTriggerFx.destroy();
 
-    // 6. One-line script data-snowfall-auto initialization
+    // 6. Santa-only mode (snowflakes: false), gifts, frost freezing, and interactive Santa
+    const santaOnlyFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, snowflakes: false, ground: true,
+      santa: { surface: '#santa-rail', speed: 1, crew: { footer: 'footer' } },
+    });
+    const santaOnlyCtx = document.querySelector('canvas').getContext('2d');
+    let santaOnlySnowArcs = 0;
+    let santaOnlyPoses = 0;
+    const origOnlyArc = santaOnlyCtx.arc.bind(santaOnlyCtx);
+    const origOnlyTranslate = santaOnlyCtx.translate.bind(santaOnlyCtx);
+    santaOnlyCtx.arc = (...args) => {
+      if (santaOnlyCtx.fillStyle === '#ffffff' || santaOnlyCtx.fillStyle === '#fff') santaOnlySnowArcs++;
+      origOnlyArc(...args);
+    };
+    santaOnlyCtx.translate = (x, y) => { santaOnlyPoses++; origOnlyTranslate(x, y); };
+    santaOnlyFx.triggerSanta();
+    step(45);
+    assert(santaOnlyFx.getState().snowflakes === false && santaOnlyFx.getState().particleCount === 0,
+      'Santa-only mode spawns zero snow particles');
+    assert(santaOnlyPoses > 0, 'Santas animate actively in Santa-only mode');
+    santaOnlyFx.destroy();
+
+    const giftFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, snowflakes: false, gifts: true,
+    });
+    const giftCtx = document.querySelector('canvas').getContext('2d');
+    let giftDraws = 0;
+    const origGiftRect = giftCtx.fillRect.bind(giftCtx);
+    giftCtx.fillRect = (...args) => {
+      if (['#e74c3c', '#2ecc71', '#3b82f6', '#9b59b6'].includes(giftCtx.fillStyle)) giftDraws++;
+      origGiftRect(...args);
+    };
+    giftFx.dropGift(140, 20);
+    step(15);
+    assert(giftDraws > 0, 'dropGift draws parachuting gift box');
+    giftFx.destroy();
+
+    const freezeFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, freeze: true, snowflakes: false,
+    });
+    const freezeCtx = document.querySelector('canvas').getContext('2d');
+    let frostStrokes = 0;
+    const origStrokeRect = freezeCtx.strokeRect.bind(freezeCtx);
+    freezeCtx.strokeRect = (...args) => { frostStrokes++; origStrokeRect(...args); };
+    step(90);
+    assert(frostStrokes > 0, 'freeze applies frost border to surfaces');
+    freezeFx.clear();
+    frostStrokes = 0;
+    step(1);
+    assert(frostStrokes === 0, 'clear resets element frost');
+    freezeFx.destroy();
+
+    const reactSantaFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, intensity: 0, melt: false, storageKey: false,
+      santa: { surface: '#santa-rail', interval: 60 },
+    });
+    const reactCtx = document.querySelector('canvas').getContext('2d');
+    let lastSantaPose;
+    let sparkleDraws = 0;
+    const origReactTranslate = reactCtx.translate.bind(reactCtx);
+    const origReactStroke = reactCtx.stroke.bind(reactCtx);
+    reactCtx.translate = (x, y) => { lastSantaPose = { x, y }; origReactTranslate(x, y); };
+    reactCtx.stroke = () => {
+      if (reactCtx.strokeStyle === '#ffe27a') sparkleDraws++;
+      origReactStroke();
+    };
+    reactSantaFx.triggerSanta();
+    step(20);
+    assert(Boolean(lastSantaPose), 'Santa appears for pointer interaction test');
+    document.dispatchEvent(new PointerEvent('pointerdown', {
+      clientX: lastSantaPose.x, clientY: lastSantaPose.y - 10, pointerType: 'mouse',
+    }));
+    step(10);
+    assert(sparkleDraws > 0, 'clicking near Santa triggers celebratory sparkles');
+    reactSantaFx.destroy();
+
+    // 6b. Builder Santa constructs bottom snowman and Tractor Santa rams it into rolling parts
+    const crashFooter = document.createElement('footer');
+    crashFooter.id = 'crash-footer';
+    crashFooter.style.cssText = 'position:absolute;bottom:0;left:0;width:400px;height:18px;';
+    main.append(crashFooter);
+    const crashFx = SnowfallOverlay.createSnowfall({
+      ...options, settings: false, accumulate: false, ground: true, snowman: true, accumulation: 2, intensity: 1, melt: false, storageKey: false,
+      santa: { surface: '#santa-rail', speed: 1, crew: { footer: '#crash-footer' } },
+    });
+    const crashCtx = document.querySelector('canvas').getContext('2d');
+    let greenCoatDraws = 0;
+    let rotatedPartsDraws = 0;
+    const origCrashEllipse = crashCtx.ellipse.bind(crashCtx);
+    const origCrashRotate = crashCtx.rotate.bind(crashCtx);
+    crashCtx.ellipse = (...args) => {
+      if (String(crashCtx.fillStyle).toLowerCase() === '#1f7a56') greenCoatDraws++;
+      origCrashEllipse(...args);
+    };
+    crashCtx.rotate = angle => {
+      if (Math.abs(angle) > 0.01) rotatedPartsDraws++;
+      origCrashRotate(angle);
+    };
+    step(2200);
+    assert(greenCoatDraws > 0, 'green-coat Builder Santa renders while constructing snowman');
+    assert(rotatedPartsDraws > 0, 'rammed snowman launches rotating/rolling parts');
+    crashFx.clear();
+    let rotatedAfterClear = 0;
+    rotatedPartsDraws = 0;
+    step(2);
+    rotatedAfterClear = rotatedPartsDraws;
+    assert(rotatedAfterClear === 0, 'clear removes active rolling snowman parts');
+    crashFx.destroy();
+    crashFooter.remove();
+
+    // 7. One-line script data-snowfall-auto initialization
     localStorage.removeItem('snowfall-overlay:preferences');
     const autoScript = document.createElement('script');
     autoScript.src = '../browser.js';

@@ -19,7 +19,10 @@ if (currentScript && currentScript.hasAttribute('data-snowfall-auto')) {
   }
   if (attr('data-color')) autoOptions.color = attr('data-color');
   if (attr('data-flake-shape')) autoOptions.flakeShape = attr('data-flake-shape');
+  if (attr('data-snowflakes') === 'false') autoOptions.snowflakes = false;
   if (flag('data-icicles')) autoOptions.icicles = true;
+  if (flag('data-freeze')) autoOptions.freeze = true;
+  if (flag('data-gifts')) autoOptions.gifts = true;
   if (flag('data-sleigh')) autoOptions.sleigh = true;
   if (flag('data-snowman')) autoOptions.snowman = true;
   if (flag('data-parallax')) autoOptions.parallax = true;

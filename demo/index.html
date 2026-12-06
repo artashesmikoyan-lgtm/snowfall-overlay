@@ -22,7 +22,7 @@
     background: radial-gradient(ellipse at 75% 5%, #395673, transparent 60%), #0e1824;
   }
   h1 { font: 400 clamp(2.8rem, 8vw, 6.5rem)/.95 Georgia, serif; margin: 0; }
-  p { max-width: 54ch; line-height: 1.6; margin: 0; color: #d6e4f2; }
+  p { max-width: 56ch; line-height: 1.6; margin: 0; color: #d6e4f2; }
   .surfaces { display: flex; gap: 1.5rem; flex-wrap: wrap; align-items: start; margin-top: 1rem; }
   .ledge { width: min(36vw, 18rem); height: 1rem; border-radius: 3px; background: #4d6985; }
   .ledge + .ledge { margin-top: 2.25rem; }
@@ -56,7 +56,7 @@
 </nav>
 <main>
   <h1>Snowfall<br>Overlay</h1>
-  <p>Click or tap anywhere for snow puffs, sweep through drifts, scroll for a breeze, or switch weather presets below.</p>
+  <p>Click or tap anywhere for snow puffs, click or hover a Santa to make him jump and cheer, sweep drifts, or toggle Santa-only mode below.</p>
   <div class="controls" id="weather">
     <button type="button" data-preset="gentle">Gentle</button>
     <button type="button" data-preset="normal">Normal</button>
@@ -64,28 +64,30 @@
     <button type="button" data-preset="blizzard">Blizzard</button>
     <button type="button" id="gust">Trigger gust</button>
     <button type="button" id="sleigh">Fly sleigh</button>
+    <button type="button" id="gift">Drop gift</button>
     <button type="button" id="santa">Call Santa</button>
+    <button type="button" id="santaOnly">Santas only (no snow)</button>
     <button type="button" id="burst">Snow burst</button>
     <button type="button" id="clear">Clear snow</button>
     <button type="button" id="pause">Pause</button>
   </div>
   <div class="status" id="status"></div>
   <div class="surfaces" id="surfaces" aria-hidden="true">
-    <div class="ledge" data-snowfall-surface></div>
+    <div class="ledge" data-snowfall-surface data-snowfall-freeze></div>
     <div class="ledge" data-snowfall-surface></div>
   </div>
   <div class="cards" id="crew">
-    <article class="snow-card">
-      <h2>Wind &amp; Parallax</h2>
-      <p>Directional wind, dynamic gusts, crystal flakes, and three-layer depth parallax.</p>
+    <article class="snow-card" data-snowfall-freeze>
+      <h2>Freezing Frost &amp; Icicles</h2>
+      <p>Cards marked with frost glaze over with icy corners and hanging icicles as snow collects.</p>
     </article>
     <article class="snow-card">
-      <h2>Hanging Icicles</h2>
-      <p>Icicles gradually grow beneath snow-covered ledges and snap off when swept.</p>
+      <h2>Interactive Santas &amp; Gifts</h2>
+      <p>Santas patrol ledges, wave at your cursor, and drop parachuting gifts from the sleigh.</p>
     </article>
     <article class="snow-card">
-      <h2>Snowman &amp; Sleigh</h2>
-      <p>Deep drifts build a snowman while Santa patrols ledges and flies across the sky.</p>
+      <h2>Multi-Framework Ready</h2>
+      <p>Use with React, Vue, Svelte, Web Components, or a single auto-initializing script tag.</p>
     </article>
   </div>
 </main>
@@ -94,19 +96,21 @@
 <script>
   const statusEl = document.querySelector('#status');
   const renderStatus = state => {
-    statusEl.textContent = `preset=${state.preset} intensity=${Math.round(state.intensity * 100)}% wind=${Math.round(state.wind * 100)}% shape=${state.flakeShape} icicles=${state.icicles ? 'on' : 'off'}`;
+    statusEl.textContent = `preset=${state.preset} snow=${state.snowflakes ? 'on' : 'off'} frost=${state.freeze ? 'on' : 'off'} gifts=${state.gifts ? 'on' : 'off'} icicles=${state.icicles ? 'on' : 'off'}`;
   };
   const snow = SnowfallOverlay.createSnowfall({
     preset: 'flurries',
     icicles: true,
+    freeze: '.snow-card',
+    gifts: true,
     sleigh: true,
     snowman: true,
     surfaces: '[data-snowfall-surface], .snow-card',
     santa: {
       surface: '#site-nav',
-      destinations: '.snow-card',
+      patrols: { buttons: '.controls button', cards: '.snow-card' },
       crew: { footer: 'footer' },
-      interval: 15,
+      speed: 0.45,
     },
     settings: { theme: 'auto', position: 'bottom-right' },
     storageKey: false,
@@ -123,7 +127,14 @@
   }
   document.querySelector('#gust').addEventListener('click', () => snow.triggerGust(0.95, 3.5));
   document.querySelector('#sleigh').addEventListener('click', () => snow.triggerSleigh());
+  document.querySelector('#gift').addEventListener('click', () => snow.dropGift());
   document.querySelector('#santa').addEventListener('click', () => snow.triggerSanta());
+  const santaOnlyBtn = document.querySelector('#santaOnly');
+  santaOnlyBtn.addEventListener('click', () => {
+    const next = !snow.getState().snowflakes;
+    snow.update({ snowflakes: next });
+    santaOnlyBtn.dataset.active = String(!next);
+  });
   document.querySelector('#burst').addEventListener('click', () => snow.burst(window.innerWidth / 2, window.innerHeight / 3, 36));
   document.querySelector('#clear').addEventListener('click', () => snow.clear());
   const pause = document.querySelector('#pause');

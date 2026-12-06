@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Snowfall Overlay — 9:16 Reel Recording View</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100svh;
+    background: #04080f;
+    color: #eef4fd;
+    font: 15px/1.45 system-ui, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 20px;
+  }
+  .stage-wrap {
+    position: relative;
+    aspect-ratio: 9 / 16;
+    height: min(92svh, 920px);
+    max-width: 96vw;
+    border-radius: 26px;
+    overflow: hidden;
+    border: 2px solid #2b415b;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.75);
+    background: radial-gradient(ellipse at 50% 10%, #1d3554, #0a1422 55%, #060c16 100%);
+  }
+  body.rec-mode { padding: 0; }
+  body.rec-mode .stage-wrap {
+    height: 100svh;
+    border-radius: 0;
+    border: none;
+  }
+  body.rec-mode .studio-panel { display: none; }
+
+  #reel-stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+  }
+  #stage-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: rgba(19, 31, 48, 0.88);
+    border: 1px solid rgba(190, 218, 248, 0.22);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  #stage-nav .links { display: flex; gap: 10px; color: #9fc0e0; font-weight: 500; }
+  .stage-hero {
+    display: grid;
+    gap: 12px;
+    margin-top: 8px;
+  }
+  .stage-badge {
+    width: fit-content;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(125, 211, 252, 0.16);
+    border: 1px solid rgba(125, 211, 252, 0.45);
+    color: #bae6fd;
+    font: 600 11px/1 ui-monospace, monospace;
+  }
+  .stage-hero h1 {
+    margin: 0;
+    font: 800 clamp(1.6rem, 3.2svh, 2.25rem)/1.05 system-ui, sans-serif;
+    letter-spacing: -0.03em;
+  }
+  .stage-hero h1 span { color: #7dd3fc; }
+  .stage-hero p {
+    margin: 0;
+    font-size: 13px;
+    color: #c2d7ec;
+  }
+  .stage-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .stage-btn {
+    font: 600 12px/1 system-ui, sans-serif;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(154, 194, 232, 0.35);
+    background: #17273b;
+    color: #e6f2ff;
+    cursor: pointer;
+  }
+  .stage-ledges {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 4px;
+  }
+  .stage-ledge {
+    height: 12px;
+    border-radius: 4px;
+    background: #3d5a78;
+  }
+  .stage-cards {
+    display: grid;
+    gap: 10px;
+  }
+  .stage-card {
+    padding: 13px 14px;
+    border-radius: 12px;
+    background: rgba(20, 32, 50, 0.85);
+    border: 1px solid rgba(186, 224, 255, 0.22);
+  }
+  .stage-card h2 { margin: 0 0 4px; font-size: 14px; color: #fff; }
+  .stage-card p { margin: 0; font-size: 12px; color: #bad2eb; }
+  .stage-code {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #0a121e;
+    border: 1px solid rgba(125, 211, 252, 0.4);
+    font: 11px/1.4 ui-monospace, monospace;
+    color: #cdeaff;
+  }
+  #stage-footer {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(10, 17, 28, 0.85);
+    border-top: 1px solid rgba(173, 212, 248, 0.2);
+    font: 11px/1.3 ui-monospace, monospace;
+    color: #93b4d4;
+    text-align: center;
+  }
+
+  .studio-panel {
+    width: 260px;
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+    border-radius: 16px;
+    background: #101927;
+    border: 1px solid #2b415b;
+  }
+  .studio-panel h3 { margin: 0; font-size: 15px; }
+  .studio-panel p { margin: 0; font-size: 12px; color: #9fc0e0; }
+  .studio-panel button {
+    font: 600 13px/1.2 system-ui, sans-serif;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid #3f5b7a;
+    background: #1a2a3f;
+    color: #eef4fd;
+    cursor: pointer;
+    text-align: left;
+  }
+  .studio-panel button:hover { background: #233854; }
+  .studio-panel button.primary {
+    background: #0284c7;
+    border-color: #38bdf8;
+    text-align: center;
+  }
+  .studio-panel button[data-active="true"] {
+    border-color: #7dd3fc;
+    background: #244468;
+  }
+  .rec-hint {
+    font: 11px/1.4 ui-monospace, monospace;
+    color: #7fa2c6;
+  }
+</style>
+
+<div class="stage-wrap">
+  <div id="reel-stage">
+    <header id="stage-nav">
+      <span>snowfall-overlay</span>
+      <div class="links">
+        <span>React</span>
+        <span>Vue</span>
+        <span>Svelte</span>
+      </div>
+    </header>
+
+    <section class="stage-hero">
+      <div class="stage-badge">v1.0.0 · 0 deps</div>
+      <h1>Interactive <span>Winter Physics</span> for Any Site</h1>
+      <p>Sweep drifts, freeze cards, trigger gusts, or drop gifts in Santa-only mode.</p>
+      <div class="stage-buttons">
+        <button type="button" class="stage-btn" data-preset="gentle">Gentle</button>
+        <button type="button" class="stage-btn" data-preset="flurries">Flurries</button>
+        <button type="button" class="stage-btn" data-preset="blizzard">Blizzard</button>
+      </div>
+      <div class="stage-ledges" aria-hidden="true">
+        <div class="stage-ledge" data-snowfall-surface data-snowfall-freeze></div>
+        <div class="stage-ledge" data-snowfall-surface></div>
+      </div>
+    </section>
+
+    <section class="stage-cards">
+      <article class="stage-card" data-snowfall-freeze>
+        <h2>Element Frost &amp; Icicles</h2>
+        <p>Icy corners and translucent icicles build under settled snow.</p>
+      </article>
+      <article class="stage-card">
+        <h2>Animated Santas &amp; Gifts</h2>
+        <p>Click Santas to cheer, or drop parachuting gifts from the sleigh.</p>
+      </article>
+      <div class="stage-code">$ npm install snowfall-overlay</div>
+    </section>
+
+    <footer id="stage-footer">github.com/artashesmikoyan-lgtm/snowfall-overlay</footer>
+  </div>
+</div>
+
+<aside class="studio-panel">
+  <h3>9:16 Recording View</h3>
+  <p>Screen-record the 9:16 phone frame directly, or run the 20s automated choreographed sequence.</p>
+  <button type="button" class="primary" id="autoPlay">Play 20s Showcase</button>
+  <button type="button" id="recMode">Hide Controls (Rec Mode)</button>
+  <button type="button" id="gust">Trigger Wind Gust</button>
+  <button type="button" id="sleigh">Fly Sleigh + Gifts</button>
+  <button type="button" id="gift">Drop Gift</button>
+  <button type="button" id="santa">Call Nav Santa</button>
+  <button type="button" id="santaOnly">Toggle Santa-Only Mode</button>
+  <button type="button" id="burst">Center Snow Burst</button>
+  <button type="button" id="clear">Clear Snow &amp; Frost</button>
+  <div class="rec-hint">Tip: Press Esc anytime to restore controls from Recording Mode.</div>
+</aside>
+
+<script src="../browser.js"></script>
+<script>
+  const stage = document.querySelector('#reel-stage');
+  const snow = SnowfallOverlay.createSnowfall({
+    target: stage,
+    preset: 'flurries',
+    icicles: true,
+    freeze: '.stage-card, [data-snowfall-freeze]',
+    gifts: true,
+    sleigh: true,
+    snowman: true,
+    surfaces: '.stage-btn, .stage-card, [data-snowfall-surface]',
+    santa: {
+      surface: '#stage-nav',
+      patrols: { buttons: '.stage-btn', cards: '.stage-card' },
+      crew: { footer: '#stage-footer' },
+      speed: 0.55,
+    },
+    settings: false,
+    storageKey: false,
+  });
+
+  for (const btn of document.querySelectorAll('.stage-btn[data-preset]')) {
+    btn.addEventListener('click', () => snow.setPreset(btn.dataset.preset));
+  }
+  document.querySelector('#gust').addEventListener('click', () => snow.triggerGust(1.1, 3));
+  document.querySelector('#sleigh').addEventListener('click', () => snow.triggerSleigh());
+  document.querySelector('#gift').addEventListener('click', () => snow.dropGift());
+  document.querySelector('#santa').addEventListener('click', () => snow.triggerSanta());
+  const santaOnly = document.querySelector('#santaOnly');
+  santaOnly.addEventListener('click', () => {
+    const next = !snow.getState().snowflakes;
+    snow.update({ snowflakes: next });
+    santaOnly.dataset.active = String(!next);
+  });
+  document.querySelector('#burst').addEventListener('click', () => {
+    const r = stage.getBoundingClientRect();
+    snow.burst(r.width / 2, r.height * 0.45, 36);
+  });
+  document.querySelector('#clear').addEventListener('click', () => snow.clear());
+
+  const recBtn = document.querySelector('#recMode');
+  recBtn.addEventListener('click', () => document.body.classList.toggle('rec-mode'));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') document.body.classList.remove('rec-mode');
+  });
+
+  let timers = [];
+  const autoBtn = document.querySelector('#autoPlay');
+  autoBtn.addEventListener('click', () => {
+    timers.forEach(clearTimeout);
+    timers = [];
+    snow.clear();
+    snow.update({ snowflakes: true });
+    santaOnly.dataset.active = 'false';
+    snow.setPreset('gentle');
+    timers.push(setTimeout(() => snow.setPreset('flurries'), 3500));
+    timers.push(setTimeout(() => { snow.setPreset('blizzard'); snow.triggerGust(1.1, 2.5); }, 7500));
+    timers.push(setTimeout(() => { snow.triggerSleigh(); snow.dropGift(); }, 11000));
+    timers.push(setTimeout(() => { snow.dropGift(); }, 12400));
+    timers.push(setTimeout(() => { snow.update({ snowflakes: false }); santaOnly.dataset.active = 'true'; }, 14500));
+    timers.push(setTimeout(() => { snow.update({ snowflakes: true }); santaOnly.dataset.active = 'false'; snow.setPreset('flurries'); }, 18000));
+  });
+</script>
+</html>

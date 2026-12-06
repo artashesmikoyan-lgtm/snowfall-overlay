@@ -1,6 +1,6 @@
 {
   "name": "snowfall-overlay",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Interactive Canvas snowfall with accumulation on HTML elements",
   "repository": {
     "type": "git",
@@ -20,7 +20,11 @@
     "particles",
     "santa",
     "holiday",
-    "zero-dependency"
+    "zero-dependency",
+    "react",
+    "vue",
+    "svelte",
+    "web-component"
   ],
   "publishConfig": {
     "access": "public",
@@ -40,6 +44,26 @@
       "default": "./index.js"
     },
     "./browser": "./browser.js",
+    "./web-component": {
+      "types": "./web-component.d.ts",
+      "import": "./web-component.js",
+      "default": "./web-component.js"
+    },
+    "./react": {
+      "types": "./react.d.ts",
+      "import": "./react.js",
+      "default": "./react.js"
+    },
+    "./vue": {
+      "types": "./vue.d.ts",
+      "import": "./vue.js",
+      "default": "./vue.js"
+    },
+    "./svelte": {
+      "types": "./svelte.d.ts",
+      "import": "./svelte.js",
+      "default": "./svelte.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./index.d.ts",
@@ -48,8 +72,28 @@
   "files": [
     "index.js",
     "index.d.ts",
-    "browser.js"
+    "browser.js",
+    "web-component.js",
+    "web-component.d.ts",
+    "react.js",
+    "react.d.ts",
+    "vue.js",
+    "vue.d.ts",
+    "svelte.js",
+    "svelte.d.ts"
   ],
+  "peerDependencies": {
+    "react": ">=16.8.0",
+    "vue": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
+  },
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.js",
