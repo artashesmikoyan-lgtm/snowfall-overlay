@@ -15,7 +15,31 @@ npm pack
 npm install ./snowfall-overlay-1.0.0.tgz
 ```
 
-## Quick Start (Vanilla JS / Vite / Bundlers)
+## How to Use
+
+### 1. Mark surfaces that should catch snow
+
+Add `data-snowfall-surface` to any navbar, card, ledge, or button where snow should settle (or pass your own CSS selector via `surfaces`):
+
+```html
+<header data-snowfall-surface>Site Navigation</header>
+<main>
+  <article class="card" data-snowfall-surface>Winter Sale</article>
+  <button type="button" data-snowfall-surface>Shop Now</button>
+</main>
+```
+
+### 2. Start snowfall
+
+Minimal setup (defaults to full viewport with interactive settings button):
+
+```js
+import { createSnowfall } from 'snowfall-overlay';
+
+const snow = createSnowfall();
+```
+
+Full-featured setup with a weather preset, hanging icicles, flying sleigh, and snowman:
 
 ```js
 import { createSnowfall } from 'snowfall-overlay';
@@ -25,10 +49,40 @@ const snow = createSnowfall({
   icicles: true,
   snowman: true,
   sleigh: true,
+  settings: { position: 'bottom-right', theme: 'auto', label: 'Snow settings' },
+  onChange: state => console.log('Updated snowfall:', state),
 });
 ```
 
-Mark the elements that should collect snow with `data-snowfall-surface`. Omit `target` to cover the viewport. Initialize after the document body exists, or in the client-side mount hook of your framework.
+### 3. Control snowfall dynamically at runtime
+
+```js
+// Switch weather presets or adjust wind & intensity live
+snow.setPreset('blizzard');
+snow.setWind(-0.6);
+snow.setIntensity(0.8);
+
+// Apply multiple changes at once (syncs the settings panel & storage)
+snow.update({
+  flakeShape: 'crystal',
+  parallax: true,
+  icicles: true,
+  color: '#e6f4ff',
+});
+
+// Trigger one-off effects
+snow.triggerGust(1.1, 3.5); // strength, duration (seconds)
+snow.burst(320, 200, 24);   // x, y, particle count
+snow.triggerSleigh();
+snow.triggerSanta();
+
+// Inspect state or manage lifecycle
+console.log(snow.getState());
+snow.clear();
+snow.stop();
+snow.start();
+snow.destroy(); // cleans up canvas, observers, listeners, and settings UI
+```
 
 Calling `createSnowfall()` also adds a **Snow settings** button. Visitors can toggle snowfall, choose a weather preset, adjust intensity, opacity, accumulation, wind, gusts, flake style, depth parallax, icicles, pointer interaction, or clear snow. Settings are stored in the current browser for this site. Use `settings: false` to hide the panel and disable preference loading, `settings: { position: 'top-right', theme: 'auto', label: 'Winter' }` to customize it, or `storageKey: false` to keep the panel without saving choices. Set `enabled: false` to start off for visitors who have no saved choice.
 
@@ -87,7 +141,7 @@ onUnmounted(() => snow?.destroy());
 
 ## Plain HTML / CDN
 
-Drop in a single `<script>` tag with `data-snowfall-auto` for zero-JS setup:
+Drop in a single `<script>` tag with `data-snowfall-auto` for zero-JS setup (the created controller is also exposed as `window.SnowfallOverlay.instance`):
 
 ```html
 <script
@@ -100,6 +154,26 @@ Drop in a single `<script>` tag with `data-snowfall-auto` for zero-JS setup:
   data-theme="auto"
 ></script>
 ```
+
+### `data-snowfall-auto` Attributes
+
+| Attribute | Value / Example | Maps to |
+| --- | --- | --- |
+| `data-snowfall-auto` | (presence) | Enables automatic `createSnowfall(...)` on load |
+| `data-preset` | `gentle` \| `normal` \| `flurries` \| `blizzard` | `preset` |
+| `data-intensity` | `0` to `1` (e.g. `0.7`) | `intensity` |
+| `data-wind` | `-1` to `1` (e.g. `-0.4`) | `wind` |
+| `data-color` | CSS color (e.g. `#e6f4ff`) | `color` |
+| `data-flake-shape` | `circle` \| `crystal` \| `mixed` | `flakeShape` |
+| `data-icicles` | flag (`""` or `"false"`) | `icicles` |
+| `data-sleigh` | flag (`""` or `"false"`) | `sleigh` |
+| `data-snowman` | flag (`""` or `"false"`) | `snowman` |
+| `data-parallax` | flag (`""` or `"false"`) | `parallax` |
+| `data-gusts` | flag (`""` or `"false"`) | `gusts` |
+| `data-settings` | `"false"` | `settings: false` |
+| `data-theme` | `dark` \| `light` \| `auto` | `settings.theme` |
+| `data-position` | `bottom-right` \| `bottom-left` \| `top-right` \| `top-left` | `settings.position` |
+| `data-label` | Text (e.g. `"Winter"`) | `settings.label` |
 
 Or load `browser.js` and configure it in JavaScript (you can also import `'snowfall-overlay/browser'` or copy `browser.js` from the package):
 
@@ -126,9 +200,18 @@ Or load `browser.js` and configure it in JavaScript (you can also import `'snowf
 </script>
 ```
 
-## Weather presets, wind & visual effects
+## Built-in Weather Presets
 
-Choose from built-in `PRESETS` (`'gentle'`, `'normal'`, `'flurries'`, `'blizzard'`) or fine-tune individual physics and rendering options:
+Pass `preset: '<name>'` to `createSnowfall()`, call `snow.setPreset('<name>')`, or read `PRESETS` directly:
+
+| Preset | `intensity` | `accumulation` | `wind` | `gusts` | `flakeShape` | `parallax` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `gentle` | `0.3` | `0.6` | `0.08` | `false` | `'circle'` | `true` |
+| `normal` | `0.55` | `1` | `0` | `false` | `'circle'` | `false` |
+| `flurries` | `0.72` | `0.85` | `0.35` | `true` | `'mixed'` | `true` |
+| `blizzard` | `1` | `1.6` | `0.85` | `true` | `'mixed'` | `true` |
+
+## Wind, Visual Effects & Interactivity
 
 - **Wind & gusts**: `wind` sets steady horizontal wind from `-1` (left) to `1` (right). `gusts: true` adds natural swells and lulls, or call `snow.triggerGust(strength, duration)` on demand. Strong gusts lift powder directly off deep drifts.
 - **Flake styles & depth**: Set `flakeShape` to `'circle'`, `'crystal'`, or `'mixed'` (larger flakes render as rotating six-point snow crystals). Enable `parallax: true` for three depth layers with distinct speeds, sizes, and background drift passing behind elevated cards.
@@ -208,6 +291,12 @@ The effect starts automatically and returns a controller with:
 - `triggerGust(strength?, duration?)` — trigger a temporary wind gust
 - `triggerSanta()`, `triggerSleigh()` — summon Santa or the flying sleigh immediately
 
-Call `refresh()` after geometry changes driven by CSS animation or an external layout that the observers do not see. The overlay uses rectangular bounds and horizontal ledges. It hides for reduced motion and pauses in background tabs.
+## Usage Notes & Troubleshooting
+
+- **Saved visitor preferences**: When `settings` is enabled and `storageKey` is set, visitor changes saved in `localStorage` override initial option defaults on reload. Pass `storageKey: false` if your site should always boot with your configured options, or pass distinct `storageKey` values when mounting multiple overlays.
+- **Layering & pointer events**: The overlay canvas uses `pointer-events: none` and `zIndex: 10` so clicks, links, and forms always pass through. Raise `zIndex` if sticky headers or modals sit above `10` and you want snow in front of them.
+- **Dynamic layouts & CSS animations**: Resize, scroll, and DOM mutations are observed automatically. Call `snow.refresh()` after layout shifts driven purely by CSS keyframe animations or canvas transforms.
+- **SSR & SPA lifecycles**: Importing `snowfall-overlay` on the server is safe, but `createSnowfall()` requires `document.body` and throws if called before the DOM is mounted. Always initialize inside a client mount hook (`useEffect`, `onMounted`, `onMount`) and call `snow.destroy()` on cleanup.
+- **Accessibility & battery**: The overlay automatically hides when `prefers-reduced-motion: reduce` is active and pauses its animation loop when the browser tab is hidden.
 
 Run `npm run build` and open `demo/index.html` for a standalone preview.
